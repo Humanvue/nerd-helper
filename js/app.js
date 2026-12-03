@@ -3,7 +3,7 @@ import { DOCS, PORTAL, CATALOG, AVAIL, GLOSSARY } from './catalog.js';
 import { RECIPES, getRecipe, LB_VIEW_JSON } from './recipes.js';
 import { ERRORS, matchErrors } from './errors.js';
 import { esc, fmt, resolve, renderDesigner, renderLegend, drawDeps, docLink, allNodes } from './designer.js';
-import { kindOf, extractText, loadImage, extractTables, tablesFromHtml, extractRows, parseDelimited } from './attach.js';
+import { kindOf, extractText, loadImage, extractTables, tablesFromHtml, extractRows, parseDelimited, readFlowZip } from './attach.js';
 import { emptySentence, renderSentence, matchPlain, sentenceMissing, sentenceToRecipe } from './builder.js';
 
 /* ---------------- state ---------------- */
@@ -842,12 +842,84 @@ function pageLineBlock() {
   lbRender(); mtRender();
 }
 
+/* ================= DOCS: "Find docs for this file" (offline keyword scan) ================= */
+let DSC = [];
+// [label, regex, doc ids, flag] flag: 'prem' = premium (not on a standard license), 'chk' = check DoD availability
+const SCAN = [
+  ['SharePoint', /shared_sharepointonline|\bsharepoint\b/i, ['sharepoint', 'getItems']],
+  ['Excel Online (Business)', /shared_excelonlinebusiness|excel online|list rows present in a table/i, ['excel']],
+  ['Office 365 Outlook', /shared_office365"|shared_office365\/|shared_office365\b(?!users|groups)|office 365 outlook|send an email/i, ['outlook']],
+  ['Microsoft Teams', /shared_teams|microsoft teams|post (a )?message/i, ['teams']],
+  ['Office 365 Groups', /shared_office365groups|office 365 groups/i, ['groups']],
+  ['Office 365 Users', /shared_office365users|office 365 users/i, ['users']],
+  ['OneNote (Business)', /shared_onenote|\bonenote\b/i, ['onenote']],
+  ['Planner', /shared_planner|\bplanner\b/i, ['planner']],
+  ['OneDrive for Business', /shared_onedriveforbusiness|onedrive/i, ['onedrive']],
+  ['Power BI', /shared_powerbi|power bi/i, ['powerbi']],
+  ['Microsoft Forms', /shared_microsoftforms|microsoft forms/i, ['forms'], 'chk'],
+  ['Approvals', /shared_approvals|start and wait for an approval/i, ['approvals']],
+  ['Word Online (Business)', /shared_wordonlinebusiness|word online|populate a microsoft word template/i, ['word', 'premium'], 'prem'],
+  ['HTTP action', /"type"\s*:\s*"Http"|shared_webcontents|http with (azure ad|microsoft entra)|\bHTTP action\b/i, ['premium'], 'prem'],
+  ['“When an HTTP request is received” trigger', /"type"\s*:\s*"Request"|when a http request is received/i, ['premium'], 'prem'],
+  ['Dataverse', /shared_commondataservice|\bdataverse\b/i, ['premium'], 'prem'],
+  ['SQL Server', /shared_sql\b|sql server/i, ['premium'], 'prem'],
+  ['AI Builder', /shared_aibuilder|ai builder/i, ['premium'], 'prem'],
+  ['Custom connector', /"apiId"\s*:\s*"\/providers\/Microsoft\.PowerApps\/apis\/(?!shared_)/i, ['premium'], 'prem'],
+  ['Office Scripts (Run script)', /run script|officescripts|"operationId"\s*:\s*"RunScript/i, ['scripts'], 'chk'],
+  ['Desktop flows (RPA)', /desktop flow|power automate desktop|shared_uiflow/i, ['padRegion'], 'chk'],
+  ['Copilot', /\bcopilot\b/i, ['copilotGov'], 'chk'],
+  ['Schedule / Recurrence', /"type"\s*:\s*"Recurrence"|\brecurrence\b|scheduled cloud flow/i, ['schedule']],
+  ['Apply to each / For each', /"type"\s*:\s*"Foreach"|apply to each|for each/i, ['applyEach']],
+  ['Condition / Switch', /"type"\s*:\s*"(If|Switch)"|\bcondition\b/i, ['condition']],
+  ['Scopes & run after (error handling)', /"type"\s*:\s*"Scope"|run after|"runAfter"\s*:\s*\{[^}]*"(Failed|TimedOut)"/i, ['scopes']],
+  ['Data operations (Filter array, Select, Compose, HTML table, Parse JSON)', /"type"\s*:\s*"(Query|Select|Compose|Table|Join|ParseJson)"|filter array|create html table|parse json|\bcompose\b/i, ['dataOps']],
+  ['Variables', /InitializeVariable|SetVariable|AppendTo(Array|String)Variable|initialize variable|set variable/i, ['variables']],
+  ['Expressions', /@\{|\b(formatDateTime|utcNow|addDays|concat|coalesce|convertFromUtc)\(|\b(items|outputs|body)\('/i, ['expr']],
+  ['Pagination / Top Count', /paginationPolicy|pagination|top count|\$top/i, ['pagination']],
+  ['Limits & throttling', /throttl|\b429\b|too many requests|timed? ?out|request limits/i, ['limits']],
+  ['Errors & failed runs', /\bfailed\b|\berror\b|"status"\s*:\s*[45]\d\d/i, ['errors', 'errTrain']],
+  ['Export / import packages', /export(ed)? (a |the )?(flow|package)|import package|\.zip\b|"resources"\s*:/i, ['exportImp']],
+  ['US Government / DoD cloud', /appsplatform\.us|\bdod\b|gcc high|us government/i, ['usgov', 'connList']],
+];
+function scanDocs(text) {
+  const hits = SCAN.filter(([, re]) => re.test(text)).map(([label, , docs, flag]) => ({ label, docs, flag }));
+  const terms = Object.keys(GLOSSARY).filter(k => new RegExp('\\b' + k.replace(/ /g, '\\s+') + '\\b', 'i').test(text));
+  return { hits, terms };
+}
+async function dscAdd(files) {
+  for (const f of files.slice(0, 6)) {
+    const it = { name: f.name, err: '', flows: [] };
+    try {
+      let text = '';
+      if (/\.zip$/i.test(f.name)) { const z = await readFlowZip(f); text = z.text; it.flows = z.names; it.isFlow = true; }
+      else { const k = kindOf(f); if (['image', 'heic', 'legacy', 'other'].includes(k)) throw new Error('Use a flow export (.zip), flow code (.json / .txt), PDF, Word, Excel, PowerPoint or text file.'); const r = await extractText(f, k, 2_000_000); text = r.text; if (!text) throw new Error(r.note || 'No readable text.'); it.isFlow = /"\$schema"\s*:\s*"[^"]*workflowdefinition|"triggers"\s*:\s*\{/i.test(text); }
+      Object.assign(it, scanDocs(text));
+    } catch (e) { it.err = e.message; }
+    DSC.push(it);
+  }
+  dscRender();
+}
+function dscCard() {
+  return `<div class="card" id="dsc" style="margin-bottom:16px"><h3 style="margin-top:0">📎 Find docs for this file</h3>
+  <p class="small">Drop in a <b>flow export</b> (… → Export → Package (.zip)), flow code from <b>Peek code / Code view</b> saved as .json or .txt, an SOP or how-to, or an error log. It lists the Microsoft Learn pages and glossary terms that apply, and flags anything <b>premium</b> or worth checking in the DoD cloud. Scanned in this browser tab only. Nothing is saved or sent.</p>
+  <div class="drop att" id="dscdrop"><div>📎 <b>Add files</b>: drop here or <label class="btn sm"><input type="file" id="dscfile" multiple hidden accept=".zip,.json,.txt,.log,.md,.csv,.pdf,.docx,.xlsx,.pptx">choose files</label></div></div>
+  <div id="dscout">${DSC.map((it, i) => `<div class="att-item"><div class="att-h"><span>${it.isFlow ? '⚙️' : '📄'} <b>${esc(it.name)}</b>${it.flows.length ? ` <span class="small muted">flow: ${esc(it.flows.join(', '))}</span>` : ''}</span><button class="btn sm" data-act="dscrm" data-i="${i}">✕ Remove</button></div>
+    ${it.err ? `<div class="note bad">${esc(it.err)}</div>` : !it.hits.length && !it.terms.length ? '<div class="small muted">Nothing Power Automate-related found in this file.</div>' : `
+    ${it.hits.filter(h => h.flag === 'prem').map(h => `<div class="note bad">❌ <b>${esc(h.label)}</b> is premium. It will not run on a standard license. ${[...new Set([...h.docs, 'premium'])].map(docLink).join(' · ')}</div>`).join('')}
+    ${it.hits.filter(h => h.flag === 'chk').map(h => `<div class="note">⚠ <b>${esc(h.label)}</b>: confirm it is available in your DoD tenant. ${h.docs.map(docLink).join(' · ')}</div>`).join('')}
+    ${it.isFlow && !it.hits.some(h => h.flag === 'prem') ? '<div class="note info">✅ No premium connectors found in this flow.</div>' : ''}
+    <table class="lg"><tr><th style="width:260px">Found</th><th>Read this</th></tr>${it.hits.filter(h => h.flag !== 'prem').map(h => `<tr><td>${esc(h.label)}</td><td>${[...new Set(h.docs)].map(docLink).join(' · ')}</td></tr>`).join('')}</table>
+    ${it.terms.length ? `<div class="small" style="margin-top:6px"><b>Glossary:</b> ${it.terms.map(k => `<span title="${esc(GLOSSARY[k].d)}" class="tag">${esc(k)}</span>`).join(' ')}</div>` : ''}`}</div>`).join('')}</div></div>`;
+}
+function dscRender() { const el = $('#dsc'); if (!el) return; const d = document.createElement('div'); d.innerHTML = dscCard(); el.replaceWith(d.firstElementChild); }
+
 /* ================= DOCS ================= */
 function pageDocs() {
   const groups = { 'Start here': ['usgov', 'paLearn', 'designer', 'classicNew', 'trigger'], 'What you can use': ['connList', 'premium', 'scripts', 'copilotGov', 'padRegion'],
     'Connectors': ['sharepoint', 'getItems', 'excel', 'teams', 'outlook', 'groups', 'users', 'onenote', 'planner', 'onedrive', 'powerbi', 'forms', 'approvals', 'word'],
     'Building blocks': ['applyEach', 'condition', 'scopes', 'dataOps', 'variables', 'expr', 'pagination', 'copyPaste'], 'When it breaks': ['errors', 'errTrain', 'limits', 'exportImp'] };
   app().innerHTML = `<div class="page"><h1>Docs Library</h1><p class="lead">Every source this site cites, all official Microsoft Learn. Read these to learn it yourself.</p>
+  ${dscCard()}
   <div class="grid3">${Object.entries(groups).map(([g, ids]) => `<div class="card"><h3 style="margin-top:0">${g}</h3><ul class="small" style="padding-left:18px;line-height:1.7">${ids.map(id => `<li>${docLink(id)}</li>`).join('')}</ul></div>`).join('')}</div>
   <div class="card" style="margin-top:16px"><h3 style="margin-top:0">Glossary</h3><table class="lg">${Object.entries(GLOSSARY).map(([k, v]) => `<tr><td style="width:160px"><b>${esc(k)}</b></td><td>${esc(v.d)}</td><td style="width:260px">${docLink(v.doc)}</td></tr>`).join('')}</table></div></div>`;
 }
@@ -915,6 +987,7 @@ document.addEventListener('click', async e => {
     case 'oncopy': return copy(matchCols().split(' · ').join('\n'));
     case 'onclear': ONT = { tables: [], pick: 0, map: [], err: '' }; return renderMatch();
     case 'otkplain': e.preventDefault(); S.recipeId = null; S.newTab = 'plain'; save(); location.hash = '#/wizard'; return route();
+    case 'dscrm': DSC.splice(+d.i, 1); return dscRender();
     case 'otkrm': OTK.splice(+d.i, 1); return otkRender();
     case 'otkuse': { const it = OTK[+d.f]; return otkUse(d.a, it, it.tables[+d.t], d.k); }
     case 'attrm': atts().splice(+d.i, 1); return renderAtt();
@@ -954,6 +1027,7 @@ document.addEventListener('change', e => {
   if (e.target.id === 'onpick') { pickTable(+e.target.value); return renderMatch(); }
   if (e.target.dataset.onmap !== undefined) { ONT.map[+e.target.dataset.onmap].f = e.target.value; return renderMatch(); }
   if (e.target.id === 'attfile') { addFiles([...e.target.files]); e.target.value = ''; return; }
+  if (e.target.id === 'dscfile') { dscAdd([...e.target.files]); e.target.value = ''; return; }
   if (e.target.id === 'otkfile') { otkAdd([...e.target.files]); e.target.value = ''; return; }
   if (e.target.id === 'mtfile' && e.target.files[0]) { mtLoad(e.target.files[0]); e.target.value = ''; return; }
   if (e.target.id !== 'lbfile' || !e.target.files[0]) return;
@@ -971,8 +1045,9 @@ document.addEventListener('paste', e => {
   const files = [...e.clipboardData.files]; if (!files.length) return;
   e.preventDefault(); addFiles(files);
 });
-document.addEventListener('dragover', e => { const z = e.target.closest && e.target.closest('#attdrop, #ondrop, #mtdrop, #otkdrop'); if (z) { e.preventDefault(); z.classList.add('over'); } });
-document.addEventListener('dragleave', e => { const z = e.target.closest && e.target.closest('#attdrop, #ondrop, #mtdrop, #otkdrop'); if (z) z.classList.remove('over'); });
+document.addEventListener('dragover', e => { const z = e.target.closest && e.target.closest('#attdrop, #ondrop, #mtdrop, #otkdrop, #dscdrop'); if (z) { e.preventDefault(); z.classList.add('over'); } });
+document.addEventListener('dragleave', e => { const z = e.target.closest && e.target.closest('#attdrop, #ondrop, #mtdrop, #otkdrop, #dscdrop'); if (z) z.classList.remove('over'); });
+document.addEventListener('drop', e => { const o = e.target.closest && e.target.closest('#dscdrop'); if (o) { e.preventDefault(); o.classList.remove('over'); dscAdd([...e.dataTransfer.files]); } });
 document.addEventListener('drop', e => { const o = e.target.closest && e.target.closest('#otkdrop'); if (o) { e.preventDefault(); o.classList.remove('over'); otkAdd([...e.dataTransfer.files]); } });
 document.addEventListener('drop', e => { const o = e.target.closest && e.target.closest('#mtdrop'); if (o) { e.preventDefault(); o.classList.remove('over'); if (e.dataTransfer.files[0]) mtLoad(e.dataTransfer.files[0]); } });
 document.addEventListener('drop', e => { const o = e.target.closest && e.target.closest('#ondrop'); if (o) { e.preventDefault(); o.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) extractTables(f, kindOf(f)).then(setTables, er => { ONT = { tables: [], pick: 0, map: [], err: er.message }; }).then(renderMatch); return; } });

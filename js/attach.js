@@ -113,7 +113,7 @@ async function readPdf(buf) {
 const readable = t => { const letters = (t.match(/[A-Za-z]/g) || []).length; return t.length > 20 && letters / t.length > 0.4; };
 
 // Returns { text, note } for documents.
-export async function extractText(file, kind) {
+export async function extractText(file, kind, max = MAX_TEXT) {
   if (file.size > 15 * 1024 * 1024) return { text: '', note: 'Too big (over 15 MB). Copy the important part into a smaller file.' };
   let text = '';
   if (kind === 'text') text = await file.text();
@@ -128,8 +128,8 @@ export async function extractText(file, kind) {
     }
   }
   text = text.trim();
-  const note = text.length > MAX_TEXT ? `Long document: only the first ${MAX_TEXT.toLocaleString()} characters are used. Trim it to the part that describes the process.` : '';
-  return { text: text.slice(0, MAX_TEXT), note };
+  const note = text.length > max ? `Long document: only the first ${max.toLocaleString()} characters are used. Trim it to the part that describes the process.` : '';
+  return { text: text.slice(0, max), note };
 }
 
 // Load an image, downscaled so phone photos are not huge.
@@ -242,4 +242,13 @@ export async function extractRows(file, kind) {
   tables = tables.map(t => t.filter(r => r.some(c => c)));
   if (!tables.length || !tables.some(t => t.length)) throw new Error('No table found in this file.');
   return tables.sort((a, b) => b.length - a.length)[0];
+}
+
+/* ---------- Power Automate export package (.zip): pull the flow definitions ---------- */
+export async function readFlowZip(file) {
+  const f = await unzip(await file.arrayBuffer(), n => /definition\.json$|manifest\.json$|\/workflows\/.*\.json$/i.test(n));
+  const defs = Object.entries(f).filter(([n]) => !/manifest/i.test(n));
+  if (!defs.length) throw new Error('No flow definition found in this .zip. Export the flow from Power Automate: … → Export → Package (.zip).');
+  const names = []; try { const m = JSON.parse(f[Object.keys(f).find(n => /manifest/i.test(n))] || '{}'); Object.values(m.resources || {}).forEach(r => r.type === 'Microsoft.Flow/flows' && names.push(r.details?.displayName)); } catch { /* optional */ }
+  return { text: defs.map(([, v]) => v).join('\n'), names: names.filter(Boolean) };
 }

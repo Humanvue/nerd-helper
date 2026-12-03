@@ -9,6 +9,7 @@ links to Microsoft Learn.
   sky blue = the tool filled it), optional dependency arrows, and an immersive Guided Build.
 - **Plain-English drafts** can take pictures (whiteboard photos, screenshots) and documents (PDF, Word, Excel, PowerPoint, CSV). Documents are read in the browser and shown as editable text; pictures get black-box redaction and only go to the AI in Mode B after two confirmations.
 - **Error Help**: Mode A matches pasted error text or attached documents (error text, flow code, run history CSV, PDF, Office files) offline. Mode B lets AI read a **redacted** screenshot and/or those documents.
+- **Docs Library** ("Find docs for this file": scans a flow export .zip, Peek-code JSON, SOP or error log offline, links the matching Learn pages and flags premium connectors).
 - **Office Toolkit** ("What can I automate with this file?": drop in a roster, tracker, training workbook or MTOE; it reads only headers and fills the matching recipe), **OneNote** (match your existing page: attach an exported page or paste its table, and the Training Plan Page flow copies its columns), **Line & Block** (SharePoint view JSON, a printable chart from a CSV/Excel/Word export, and an MTOE/TDA importer that builds the Positions rows; all kept in the browser tab), **Docs Library**.
 
 No build step. It's plain HTML/CSS/JS plus a tiny Cloudflare Worker for the AI endpoint.
