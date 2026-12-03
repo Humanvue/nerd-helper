@@ -926,6 +926,159 @@ function oneNoteMonthlyRecipe() {
 }
 
 /* ------------------------------------------------------------------ */
+/* Living line & block chart: Positions list kept current from roster   */
+/* ------------------------------------------------------------------ */
+export const LB_VIEW_JSON = JSON.stringify({
+  $schema: 'https://developer.microsoft.com/json-schemas/sp/v2/row-formatting.schema.json',
+  hideSelection: true, hideColumnHeader: true,
+  rowFormatter: {
+    elmType: 'div', style: { 'padding-left': "=([$Level] * 28) + 'px'", 'padding-top': '3px', 'padding-bottom': '3px' },
+    children: [{
+      elmType: 'div',
+      style: { display: 'flex', 'align-items': 'center', border: '1px solid #8a8886', 'border-radius': '4px', padding: '6px 10px', width: '380px', 'background-color': '#ffffff',
+        'border-left': "=if([$Status] == 'Filled', '6px solid #107c10', if([$Status] == 'Vacant' || indexOf([$Status], 'Departed') == 0, '6px solid #d13438', '6px solid #ffaa44'))" },
+      children: [
+        { elmType: 'div', style: { width: '180px' }, children: [
+          { elmType: 'div', txtContent: '[$Title]', style: { 'font-weight': '600' } },
+          { elmType: 'div', txtContent: "=[$PosID] + ' · ' + [$AuthGrade]", style: { 'font-size': '11px', color: '#605e5c' } }] },
+        { elmType: 'div', style: { 'padding-left': '12px' }, children: [
+          { elmType: 'div', txtContent: "=if([$Occupant] == '', 'VACANT', [$Occupant])", style: { 'font-weight': "=if([$Occupant] == '', '700', '400')", color: "=if([$Occupant] == '', '#d13438', '#201f1e')" } },
+          { elmType: 'div', txtContent: '[$Status]', style: { 'font-size': '11px', color: '#605e5c' } }] },
+      ] }],
+  },
+}, null, 2);
+
+function lineBlockRecipe() {
+  const P = "items('For_each_position')";
+  const F = "first(body('Find_occupant'))";
+  const grades = '{"PVT":"E1","PV1":"E1","PV2":"E2","PFC":"E3","SPC":"E4","CPL":"E4","SGT":"E5","SSG":"E6","SFC":"E7","MSG":"E8","1SG":"E8","SGM":"E9","CSM":"E9","WO1":"W1","CW2":"W2","CW3":"W3","CW4":"W4","CW5":"W5","2LT":"O1","1LT":"O2","CPT":"O3","MAJ":"O4","LTC":"O5","COL":"O6"}';
+  const occ = `if(empty(body('Find_occupant')), '', concat(${F}?['Rank'], ' ', ${F}?['LastName'], ', ', ${F}?['FirstName']))`;
+  const status = `if(empty(${P}?['DODID']), 'Vacant', if(empty(body('Find_occupant')), 'Departed – reassign', if(equals(outputs('Grade_map')?[toUpper(trim(coalesce(${F}?['Rank'], '')))], toUpper(trim(coalesce(${P}?['AuthGrade'], '')))), 'Filled', concat('Filled – ', coalesce(outputs('Grade_map')?[toUpper(trim(coalesce(${F}?['Rank'], '')))], '?'), ' in ', ${P}?['AuthGrade'], ' slot'))))`;
+  const changed = `or(not(equals(coalesce(${P}?['Occupant'], ''), outputs('Occupant'))), not(equals(coalesce(${P}?['Status'], ''), outputs('Status'))))`;
+  const findC = `@and(not(empty(${P}?['DODID'])), equals(trim(string(item()?['DODID'])), trim(string(${P}?['DODID']))))`;
+  const unslotC = "@and(not(empty(item()?['DODID'])), not(contains(body('Assigned_IDs'), trim(string(item()?['DODID'])))))";
+  const SITE = { id: 'site', label: 'Site Address', req: true, kind: 'user', v: '{{site}}' };
+  const POS = { id: 'list', label: 'List Name', req: true, kind: 'user', v: '{{posList}}' };
+
+  const inputs = [
+    { id: 'site', label: 'SharePoint / Teams site URL', req: true, ph: 'https://<tenant>.sharepoint-mil.us/sites/YourTeam' },
+    { id: 'rosterList', label: 'Roster list name', def: 'Master Roster' },
+    { id: 'posList', label: 'Positions list name', def: 'Positions', help: 'One row per MTOE/TDA slot. You build it once from the document.' },
+    { id: 'staleDays', label: 'Days off every roster before someone counts as gone', def: '3', help: 'Same number as Group Sync and the Personnel Page.' },
+    { id: 'hour', label: 'Refresh every morning at (hour, 0–23)', def: '6', help: 'After Roster Merge.' },
+    { id: 'me', label: 'Your email (Monday “unslotted Soldiers” report)', req: true, ph: 'first.m.last.mil@army.mil' },
+  ];
+
+  const nodes = [
+    { id: 'trg', title: 'Recurrence', ic: 'rec', g: '⏱', conn: 'Schedule', doc: 'schedule', search: 'Recurrence',
+      fields: [{ id: 'int', label: 'Interval', req: true, kind: 'auto', v: '1' }, { id: 'freq', label: 'Frequency', req: true, kind: 'auto', v: 'Day' }, { id: 'hours', label: 'At these hours', kind: 'user', v: '{{hour}}' }] },
+    { id: 'ros', title: 'Get active roster', rename: true, ic: 'sp', g: 'S', conn: 'SharePoint', doc: 'getItems', search: 'Get items',
+      fields: [SITE, { id: 'list', label: 'List Name', req: true, kind: 'user', v: '{{rosterList}}' },
+        { id: 'filter', label: 'Filter Query', kind: 'auto', v: "LastSeen ge '@{addDays(utcNow(), -{{staleDays}})}'", why: 'Only people still on a roster.' },
+        { id: 'top', label: 'Top Count', kind: 'auto', v: '5000' }] },
+    { id: 'pos', title: 'Get positions', rename: true, ic: 'sp', g: 'S', conn: 'SharePoint', doc: 'getItems', search: 'Get items',
+      fields: [SITE, POS, { id: 'top', label: 'Top Count', kind: 'auto', v: '5000' }] },
+    { id: 'gm', title: 'Grade map', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'dataOps', search: 'Compose',
+      fields: [{ id: 'in', label: 'Inputs', req: true, kind: 'auto', v: grades, why: 'Turns rank into pay grade so SGT in an E6 slot gets flagged.' }] },
+    { id: 'loop', title: 'For each position', rename: true, type: 'loop', ic: 'ctl', g: '↻', conn: 'Control', doc: 'applyEach', search: 'For each',
+      fields: [{ id: 'from', label: 'Select an output from previous steps', req: true, kind: 'auto', v: "outputs('Get_positions')?['body/value']", expr: true }],
+      children: [
+        { id: 'find', title: 'Find occupant', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'dataOps', search: 'Filter array',
+          fields: [{ id: 'from', label: 'From', req: true, kind: 'auto', v: "outputs('Get_active_roster')?['body/value']", expr: true },
+            { id: 'cond', label: 'Condition (Edit in advanced mode)', req: true, kind: 'auto', v: findC, expr: true, why: 'The Soldier whose DoD ID is assigned to this slot.' }] },
+        { id: 'occ', title: 'Occupant', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'expr', search: 'Compose',
+          fields: [{ id: 'in', label: 'Inputs', req: true, kind: 'auto', v: occ, expr: true, why: '“SSG Doe, John” or blank.' }] },
+        { id: 'st', title: 'Status', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'expr', search: 'Compose',
+          fields: [{ id: 'in', label: 'Inputs', req: true, kind: 'auto', v: status, expr: true, why: 'Filled · Filled – E5 in E6 slot · Vacant · Departed – reassign.' }] },
+        { id: 'c', title: 'Changed?', rename: true, type: 'cond', ic: 'ctl', g: '◇', conn: 'Control', doc: 'condition', search: 'Condition',
+          fields: [{ id: 'left', label: 'Choose a value', req: true, kind: 'auto', v: changed, expr: true, why: 'Only write when something changed. Keeps version history clean.' },
+            { id: 'op', label: 'Operator', req: true, kind: 'auto', v: 'is equal to' }, { id: 'right', label: 'Choose a value', req: true, kind: 'auto', v: 'true', expr: true }],
+          yes: [{ id: 'upd', title: 'Update item', ic: 'sp', g: 'S', conn: 'SharePoint', doc: 'sharepoint', search: 'Update item',
+            fields: [SITE, POS,
+              { id: 'id', label: 'Id', req: true, kind: 'auto', v: `${P}?['ID']`, expr: true },
+              { id: 'title', label: 'Title', req: true, kind: 'auto', v: `${P}?['Title']`, expr: true, why: 'Required field: send it back unchanged.' },
+              { id: 'occ', label: 'Occupant', kind: 'auto', v: "outputs('Occupant')", expr: true },
+              { id: 'st', label: 'Status', kind: 'auto', v: "outputs('Status')", expr: true }] }],
+          no: [] },
+      ] },
+    { id: 'ids', title: 'Assigned IDs', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'dataOps', search: 'Select',
+      fields: [{ id: 'from', label: 'From', req: true, kind: 'auto', v: "outputs('Get_positions')?['body/value']", expr: true },
+        { id: 'map', label: 'Map (switch to text mode)', req: true, kind: 'auto', v: "trim(string(item()?['DODID']))", expr: true }] },
+    { id: 'uns', title: 'Unslotted', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'dataOps', search: 'Filter array',
+      fields: [{ id: 'from', label: 'From', req: true, kind: 'auto', v: "outputs('Get_active_roster')?['body/value']", expr: true },
+        { id: 'cond', label: 'Condition (Edit in advanced mode)', req: true, kind: 'auto', v: unslotC, expr: true, why: 'On the roster but in no slot: gains to place, or overstrength.' }] },
+    { id: 'mon', title: 'Monday?', rename: true, type: 'cond', ic: 'ctl', g: '◇', conn: 'Control', doc: 'condition', search: 'Condition',
+      fields: [{ id: 'left', label: 'Choose a value', req: true, kind: 'auto', v: "and(equals(dayOfWeek(utcNow()), 1), greater(length(body('Unslotted')), 0))", expr: true, why: 'One email a week, only when someone needs a slot.' },
+        { id: 'op', label: 'Operator', req: true, kind: 'auto', v: 'is equal to' }, { id: 'right', label: 'Choose a value', req: true, kind: 'auto', v: 'true', expr: true }],
+      yes: [
+        { id: 'tbl', title: 'Unslotted table', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'dataOps', search: 'Create HTML table',
+          fields: [{ id: 'from', label: 'From', req: true, kind: 'auto', v: "body('Unslotted')", expr: true },
+            { id: 'cols', label: 'Columns: Custom', kind: 'auto', v: "Rank = item()?['Rank'] · Name = concat(item()?['LastName'], ', ', item()?['FirstName']) · Section = item()?['Section']" }] },
+        { id: 'mail', title: 'Send an email (V2)', ic: 'ol', g: 'O', conn: 'Office 365 Outlook', doc: 'outlook', search: 'Send an email (V2)',
+          fields: [{ id: 'to', label: 'To', req: true, kind: 'user', v: '{{me}}' },
+            { id: 'subj', label: 'Subject', req: true, kind: 'auto', v: "Line & block: @{length(body('Unslotted'))} Soldiers need a slot" },
+            { id: 'body', label: 'Body', kind: 'auto', v: "Put their DoD ID on a Positions row:<br>@{body('Unslotted_table')}" }] },
+      ], no: [] },
+  ];
+  numberNodes(nodes);
+
+  const deps = [['in:posList', 'f:pos.list', 'skeleton'], ['in:rosterList', 'f:ros.list', 'people'], ['n:pos', 'f:loop.from', 'each slot'],
+    ['n:ros', 'f:find.from', ''], ['n:find', 'f:occ.in', 'who sits here'], ['n:gm', 'f:st.in', 'grade check'], ['n:st', 'f:c.left', ''], ['n:pos', 'f:ids.from', ''], ['n:ids', 'f:uns.cond', 'already placed']];
+
+  const chapters = ['Build the skeleton', 'Create the flow', 'Read roster & slots', 'Fill each slot', 'Catch unslotted Soldiers', 'The living chart', 'Test & share'];
+  const s = []; const add = o => s.push(o);
+  const ALL = ['trg', 'ros', 'pos', 'gm', 'loop', 'find', 'occ', 'st', 'c', 'upd', 'ids', 'uns', 'mon', 'tbl', 'mail'];
+  const upTo = id => ALL.slice(0, ALL.indexOf(id) + 1);
+
+  add({ ch: 0, screen: 'sp', sp: 'cols', spCols: ['Title', 'PosID', 'Level', 'AuthGrade', 'DODID', 'Occupant', 'Status'],
+    spTypes: ['Position title, e.g. Platoon Sergeant', 'Para-Line, e.g. 101-03 (text)', 'Number: 0 = CDR, 1 = next tier…', 'Text, e.g. E7', 'Text: who is slotted (S1 fills)', 'Text (flow fills)', 'Text (flow fills)'], target: '.sp-cols', title: 'Create the “{{posList}}” list',
+    text: 'This is the skeleton from your MTOE/TDA: one row per slot, whether or not someone fills it.',
+    do: ['**+ New → List → Blank list** → [[v:{{posList}}]]', 'Text columns: [[v:PosID]] [[v:AuthGrade]] [[v:DODID]] [[v:Occupant]] [[v:Status]]', 'Number column: [[v:Level]]'],
+    why: 'Slots are permanent; people move. Keeping them apart is what makes the chart “living”.' });
+  add({ ch: 0, screen: 'sp', sp: 'grid', target: '[data-sp="grid"]', title: 'Load your slots',
+    do: ['Put the MTOE/TDA slots in Excel: Title, PosID, Level, AuthGrade, DODID', '**Sort by PosID** (para-line order) so each person’s boss comes right above them', 'Open [[v:{{posList}}]] → **Edit in grid view** → paste'],
+    why: 'Level + order is all the chart needs: each box hangs under the nearest box above it with a smaller Level.',
+    check: 'Every slot is a row. Leave DODID blank for vacant slots.' });
+
+  add({ ch: 1, screen: 'pa-home', target: '[data-home="create"]', title: 'Open Power Automate (DoD)', do: ['Go to [[v:https://make.powerautomate.appsplatform.us]] → **+ Create**'], doc: 'usgov' });
+  add({ ch: 1, screen: 'pa-home', home: 'tiles', target: '[data-tile="scheduled"]', title: 'Pick “Scheduled cloud flow”', do: ['Click **Scheduled cloud flow**'] });
+  add({ ch: 1, screen: 'dlg', target: '[data-dlg="form"]', title: 'Name it, run daily', do: ['Flow name: [[v:Line and Block Refresh]]', 'Repeat every [[v:1]] [[v:Day]] → **Create**', 'Recurrence → At these hours: [[v:{{hour}}]]'] });
+
+  add({ ch: 2, screen: 'designer', show: upTo('ros'), sel: 'ros', panel: 'params', target: '[data-field="ros.filter"]', title: 'Read the active roster',
+    do: ['**Get items** → rename [[v:Get active roster]] → list [[v:{{rosterList}}]]', "Filter Query: [[v:LastSeen ge '@{addDays(utcNow(), -{{staleDays}})}']]", 'Top Count [[v:5000]]'] });
+  add({ ch: 2, screen: 'designer', show: upTo('gm'), sel: 'gm', panel: 'params', target: '[data-field="gm.in"]', title: 'Read the slots + grade map',
+    do: ['**Get items** → rename [[v:Get positions]] → list [[v:{{posList}}]] · Top Count [[v:5000]]', `**Compose** → rename [[v:Grade map]] → paste: [[v:${grades}]]`] });
+
+  add({ ch: 3, screen: 'designer', show: upTo('find'), sel: 'find', panel: 'params', target: '[data-field="find.cond"]', title: 'Loop the slots, find the occupant',
+    do: ['**For each** → rename [[v:For each position]] → [[v:' + "outputs('Get_positions')?['body/value']" + ']]', 'Inside: **Filter array** → rename [[v:Find occupant]] → From [[v:' + "outputs('Get_active_roster')?['body/value']" + ']]', `Advanced mode: [[v:${findC}]]`] });
+  add({ ch: 3, screen: 'designer', show: upTo('st'), sel: 'st', panel: 'params', target: '[data-field="st.in"]', title: 'Name and status',
+    do: [`**Compose** → rename [[v:Occupant]] → fx [[v:${occ}]]`, `**Compose** → rename [[v:Status]] → fx [[v:${status}]]`] });
+  add({ ch: 3, screen: 'designer', show: upTo('upd'), sel: 'upd', panel: 'params', target: '[data-node="upd"]', title: 'Write only what changed',
+    do: [`**Condition** → rename [[v:Changed?]] → fx [[v:${changed}]] is equal to [[v:true]]`, 'True: **Update item** → list [[v:{{posList}}]] → Id [[v:' + `${P}?['ID']` + ']] · Title [[v:' + `${P}?['Title']` + ']]', "Occupant [[v:outputs('Occupant')]] · Status [[v:outputs('Status')]]"] });
+
+  add({ ch: 4, screen: 'designer', show: ['all'], sel: 'uns', panel: 'params', target: '[data-field="uns.cond"]', title: 'Who has no slot?',
+    do: ['**Outside** the loop: **Select** → rename [[v:Assigned IDs]] → From [[v:' + "outputs('Get_positions')?['body/value']" + ']] → text mode [[v:' + "trim(string(item()?['DODID']))" + ']]', '**Filter array** → rename [[v:Unslotted]] → From the active roster', `Advanced mode: [[v:${unslotC}]]`, '**Condition** [[v:Monday?]] → True: **Create HTML table** + **Send an email (V2)** to [[v:{{me}}]] (Preview tab has the fields)'],
+    why: 'New arrivals show up here until S1 types their DoD ID on a slot.' });
+
+  add({ ch: 5, screen: 'sp', sp: 'view', target: '[data-sp="view"]', title: 'Turn the list into a line & block',
+    text: 'SharePoint can draw each row as a colored box, indented by Level. It updates the moment the flow writes.',
+    do: ['In [[v:{{posList}}]]: view menu → **Create new view → List** → name [[v:Line and Block]]', '**Edit current view**: sort by **PosID**, show 50+ items; optional **Group by** a Section column', 'View menu → **Format current view → Advanced mode** → paste the JSON from this site’s **Line & Block** page → **Save**'],
+    why: 'Green = filled · amber = grade mismatch · red = vacant or departed.' });
+  add({ ch: 5, screen: 'sp', sp: 'view', target: '[data-sp="view"]', title: 'Pin it in Teams',
+    do: ['Team channel → **+** → **Lists** → [[v:{{posList}}]] → choose the **Line and Block** view'], check: 'Leaders see the live chart in Teams.' });
+
+  add({ ch: 6, screen: 'designer', show: ['all'], target: '[data-cmd="test"]', title: 'Test it',
+    do: ['**Save → Flow checker → Test → Run flow**', 'Open the Line and Block view: names and colors appear'], alt: 'Errors? Paste them into **Error Help**.' });
+  add({ ch: 6, screen: 'run', target: '.runs tr.ok', title: 'Brief it',
+    do: ['For slides: on the government computer, **Export → CSV** from the list', 'Open this site’s **Line & Block** page → load the CSV → **Print / Save as PDF**, or screenshot into PowerPoint', 'Moves = change DODID on the slot. The chart follows the next morning'],
+    check: 'A chart that keeps itself current. 🎉' });
+
+  return { id: 'lineblock', name: 'Living Line & Block', icon: '🧩', flowName: 'Line and Block Refresh',
+    summary: 'A Positions list (your MTOE/TDA slots) kept filled from the Master Roster every morning, drawn as a color-coded line & block in SharePoint and Teams, printable for briefings.',
+    inputs, nodes, deps, chapters, steps: s, lists2: { listInput: 'posList', label: 'Create this list:', cols: ['Title', 'PosID', 'Level (number)', 'AuthGrade', 'DODID', 'Occupant', 'Status'] } };
+}
+
+/* ------------------------------------------------------------------ */
 export const RECIPES = [
   mergeRecipe({
     id: 'roster', name: 'Roster Merge', icon: '🪖',
@@ -991,6 +1144,7 @@ export const RECIPES = [
   groupSyncRecipe(),
   calSyncRecipe(),
   oneNoteMonthlyRecipe(),
+  lineBlockRecipe(),
 ];
 
 export function getRecipe(id) { return RECIPES.find(r => r.id === id); }

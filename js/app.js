@@ -1,6 +1,6 @@
 // Kurt's super cool nerd helper: app shell, router, pages.
 import { DOCS, PORTAL, CATALOG, AVAIL, GLOSSARY } from './catalog.js';
-import { RECIPES, getRecipe } from './recipes.js';
+import { RECIPES, getRecipe, LB_VIEW_JSON } from './recipes.js';
 import { ERRORS, matchErrors } from './errors.js';
 import { esc, fmt, resolve, renderDesigner, renderLegend, drawDeps, docLink, allNodes } from './designer.js';
 import { emptySentence, renderSentence, matchPlain, sentenceMissing, sentenceToRecipe } from './builder.js';
@@ -56,7 +56,7 @@ function missingCount(r) {
 }
 
 /* ---------------- shell ---------------- */
-const NAV = [['wizard', 'Flow Wizard'], ['errors', 'Error Help'], ['office', 'Office Toolkit'], ['onenote', 'OneNote'], ['docs', 'Docs Library']];
+const NAV = [['wizard', 'Flow Wizard'], ['errors', 'Error Help'], ['office', 'Office Toolkit'], ['onenote', 'OneNote'], ['lineblock', 'Line & Block'], ['docs', 'Docs Library']];
 function shell(route) {
   $('#nav').innerHTML = NAV.map(([id, t]) => `<a href="#/${id}" class="${route === id ? 'on' : ''}">${t}</a>`).join('');
 }
@@ -64,7 +64,7 @@ function shell(route) {
 function route() {
   const r = (location.hash.replace('#/', '') || 'wizard').split('?')[0];
   shell(r);
-  ({ wizard: pageWizard, errors: pageErrors, office: pageOffice, onenote: pageOneNote, docs: pageDocs }[r] || pageWizard)();
+  ({ wizard: pageWizard, errors: pageErrors, office: pageOffice, onenote: pageOneNote, lineblock: pageLineBlock, docs: pageDocs }[r] || pageWizard)();
   window.scrollTo(0, 0);
 }
 window.addEventListener('hashchange', route);
@@ -425,11 +425,10 @@ function pageOffice() {
   ${card(['SharePoint', 'OneNote'], '4 · Monthly page: gains, losses, promotions', `<ul>
     <li>Roster Merge stores <b>FirstSeen</b> and <b>LastSeen</b>. New = FirstSeen this month; Departed = LastSeen older than X days; Promotions = Rank changed (add a PrevRank column).</li>
     <li><b>Build it:</b> <a href="#/wizard" data-recipe-link="onenote">Monthly Personnel Page recipe</a>: Get items → Create HTML table → <b>OneNote: Create page in a section</b> (standard connector). ${docLink('onenote')}</li></ul>`)}
-  ${card(['Excel', 'PowerPoint'], '5 · Living line & block chart', `<ul>
-    <li>Add <b>ReportsTo</b> and <b>Position</b> columns to the Master Roster.</li>
-    <li>Option A: Excel table (from the list) → org chart drawn by formulas/SmartArt you refresh monthly.</li>
-    <li>Option B: Visio Data Visualizer in Excel (check that it's available in your tenant first).</li>
-    <li>Because the roster updates daily, the chart is “living” as long as it reads from the list.</li></ul>`)}
+  ${card(['SharePoint', 'Teams', 'PowerPoint'], '5 · Living line & block chart', `<ul>
+    <li>A <b>Positions</b> list holds your MTOE/TDA slots (Title, PosID, Level, AuthGrade). S1 types a DoD ID on the slot a Soldier fills.</li>
+    <li><b>Build it:</b> <a href="#/wizard" data-recipe-link="lineblock">Living Line & Block recipe</a>: every morning the flow fills names from the Master Roster and flags vacant, departed and grade-mismatched slots.</li>
+    <li>The list view draws itself as a color-coded chart (pin it in Teams). For slides, export CSV → <a href="#/lineblock">Line & Block page</a> → Print / Save as PDF.</li></ul>`)}
   ${card(['Outlook', 'Teams', 'Word', 'Excel'], 'Quick wins (no flows needed)', `<ul>
     <li><b>Outlook:</b> Quick Steps for “Forward to S3 + flag”, rules by subject keywords (FRAGORD, TASKORD).</li>
     <li><b>Teams:</b> a “Taskings” channel with the list as a tab. @mention the tag for each section.</li>
@@ -447,6 +446,99 @@ function pageOneNote() {
   <div class="card"><h3 style="margin-top:0">Recommended direction: Write, don't read</h3><p class="small">Keep events in a <b>Training Events</b> SharePoint list (the source of truth). A monthly flow <b>generates</b> that month's OneNote page and sub-page (training plan table, plus gains/losses/promotions from the Master Roster). OneNote becomes the readable notebook. The list is what flows trust.</p>
   <p class="small"><b>Decide later:</b> if you must keep authoring in OneNote, v2 can add a “read” flow for one tightly formatted table per sub-page.</p></div></div>
   <div class="note info">✅ Ready: <a href="#/wizard" data-recipe-link="onenote">Monthly Personnel Page recipe</a> writes last month’s gains, losses and promotions to your training plan notebook on the 1st. Next up: the monthly training-plan page from your calendar sync data.</div></div>`;
+}
+
+/* ================= LINE & BLOCK ================= */
+// Chart data lives only in this variable: never saved, never sent.
+let LB = null;
+const LB_SAMPLE = [
+  ['Commander', '101-01', 0, 'O3', 'CPT Sample, Alex', 'Filled'],
+  ['First Sergeant', '101-02', 1, 'E8', 'Departed – reassign', 'Departed – reassign'],
+  ['Platoon Leader', '102-01', 1, 'O2', '1LT Example, Jordan', 'Filled'],
+  ['Platoon Sergeant', '102-02', 2, 'E7', 'SSG Demo, Casey', 'Filled – E6 in E7 slot'],
+  ['Squad Leader', '102-03', 3, 'E6', 'SSG Test, Riley', 'Filled'],
+  ['Team Leader', '102-04', 3, 'E5', '', 'Vacant'],
+  ['Rifleman', '102-05', 3, 'E4', 'SPC Mock, Taylor', 'Filled'],
+  ['Supply Sergeant', '103-01', 1, 'E6', 'SGT Fake, Morgan', 'Filled – E5 in E6 slot'],
+  ['Armorer', '103-02', 2, 'E4', '', 'Vacant'],
+].map(([Title, PosID, Level, AuthGrade, Occupant, Status]) => ({ Title, PosID, Level, AuthGrade, Occupant: Occupant.startsWith('Departed') ? '' : Occupant, Status }));
+
+function lbParse(text) {
+  text = text.replace(/^﻿/, '').trim();
+  if (!text) return [];
+  const first = text.split(/\r?\n/)[0];
+  const sep = first.split('\t').length > first.split(',').length ? '\t' : ',';
+  const rows = []; let row = [], cell = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (ch === '"') q = false; else cell += ch; continue; }
+    if (ch === '"' && cell === '') q = true;
+    else if (ch === sep) { row.push(cell); cell = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+    else cell += ch;
+  }
+  row.push(cell); rows.push(row);
+  const head = rows.shift().map(h => h.trim().toLowerCase().replace(/[^a-z]/g, ''));
+  const col = (...names) => head.findIndex(h => names.includes(h));
+  const ix = { Title: col('title', 'position', 'positiontitle'), PosID: col('posid', 'paraline', 'para'), Level: col('level'), AuthGrade: col('authgrade', 'grade'), Occupant: col('occupant'), Status: col('status') };
+  if (ix.Title < 0 || ix.Level < 0) throw new Error('Need at least Title and Level columns. Found: ' + head.join(', '));
+  return rows.filter(r => r.some(c => c.trim())).map(r => {
+    const o = {}; for (const [k, i] of Object.entries(ix)) o[k] = i < 0 ? '' : (r[i] || '').trim();
+    o.Level = parseInt(o.Level, 10) || 0; return o;
+  });
+}
+function lbTree(rows) {
+  const sorted = rows.some(r => r.PosID) ? [...rows].sort((a, b) => a.PosID.localeCompare(b.PosID, undefined, { numeric: true })) : rows;
+  const roots = [], stack = [];
+  sorted.forEach(r => {
+    const n = { ...r, kids: [] };
+    while (stack.length && stack[stack.length - 1].Level >= n.Level) stack.pop();
+    (stack.length ? stack[stack.length - 1].kids : roots).push(n);
+    stack.push(n);
+  });
+  return roots;
+}
+function lbColor(st) { return st === 'Filled' ? 'ok' : (st === 'Vacant' || /^Departed/.test(st) || !st) ? 'bad' : 'warn'; }
+function lbBox(n) {
+  return `<div class="lb-box ${lbColor(n.Status)}"><b>${esc(n.Title)}</b><span class="lb-id">${esc([n.PosID, n.AuthGrade].filter(Boolean).join(' · '))}</span>
+    <span class="lb-occ">${n.Occupant ? esc(n.Occupant) : '<i>VACANT</i>'}</span>${n.Status && n.Status !== 'Filled' && n.Status !== 'Vacant' ? `<span class="lb-st">${esc(n.Status)}</span>` : ''}</div>`;
+}
+function lbNode(n) {
+  if (!n.kids.length) return `<li>${lbBox(n)}</li>`;
+  const leaves = n.kids.every(k => !k.kids.length);
+  return `<li>${lbBox(n)}${leaves ? `<div class="lb-stack">${n.kids.map(lbBox).join('')}</div>` : `<ul>${n.kids.map(lbNode).join('')}</ul>`}</li>`;
+}
+function lbRender() {
+  const box = $('#lbout'); if (!box) return;
+  if (!LB) { box.innerHTML = '<p class="small" style="color:var(--muted)">No chart loaded.</p>'; return; }
+  const c = { ok: 0, warn: 0, bad: 0 }; LB.rows.forEach(r => c[lbColor(r.Status)]++);
+  box.innerHTML = `<div id="lbchart"><div class="lb-head"><h2>${esc(LB.title)}</h2><span class="small">${LB.rows.length} slots · <span class="lb-k ok">${c.ok} filled</span> <span class="lb-k warn">${c.warn} mismatch</span> <span class="lb-k bad">${c.bad} vacant/departed</span> · as of ${new Date().toLocaleDateString()}</span></div>
+    <div class="lb-tree"><ul>${lbTree(LB.rows).map(lbNode).join('')}</ul></div></div>`;
+}
+function lbLoad(text, title) {
+  try { const rows = lbParse(text); if (!rows.length) throw new Error('No rows found.'); LB = { rows, title: title || 'Line & Block' }; $('#lberr').innerHTML = ''; }
+  catch (e) { LB = null; $('#lberr').innerHTML = `<div class="note bad">${esc(e.message)}</div>`; }
+  lbRender();
+}
+function pageLineBlock() {
+  app().innerHTML = `<div class="page"><h1>Line & Block</h1><p class="lead">🟩 Army / work. Two tools for the <a href="#/wizard" data-recipe-link="lineblock">Living Line & Block recipe</a>.</p>
+  <div class="grid2 no-print">
+    <div class="card"><h3 style="margin-top:0">1 · SharePoint view format (live chart)</h3>
+      <p class="small">In your Positions list: view menu → <b>Format current view → Advanced mode</b> → paste → <b>Save</b>. Green = filled, amber = grade mismatch, red = vacant or departed. Rows indent by <b>Level</b>.</p>
+      <button class="btn pri sm" data-act="lbcopy">📋 Copy view JSON</button>
+      <details style="margin-top:8px"><summary class="small">Show JSON</summary><pre class="lb-json">${esc(LB_VIEW_JSON)}</pre></details></div>
+    <div class="card"><h3 style="margin-top:0">2 · Printable chart (for briefings)</h3>
+      <div class="note">🔒 <b>Stays in this browser tab.</b> Nothing is saved or sent anywhere; reload and it's gone. Names are PII: only load real data on your government computer.</div>
+      <p class="small">Positions list → <b>Export → Export to CSV</b> → load it here. Needs Title and Level; uses PosID, AuthGrade, Occupant, Status if present.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><input type="file" id="lbfile" accept=".csv,.tsv,.txt">
+        <input id="lbtitle" placeholder="Chart title, e.g. A Co, 1-23 IN" style="flex:1;min-width:180px"></div>
+      <textarea id="lbpaste" class="ta" rows="3" placeholder="…or paste rows copied from the list/Excel (with the header row)" style="margin-top:8px;width:100%"></textarea>
+      <div style="display:flex;gap:8px;margin-top:8px"><button class="btn sm" data-act="lbpaste">Draw from paste</button><button class="btn sm" data-act="lbsample">Show sample (fake data)</button>
+        <button class="btn sm" data-act="lbclear">Clear</button><button class="btn pri sm" data-act="lbprint">🖨 Print / Save as PDF</button></div>
+      <div id="lberr"></div></div>
+  </div>
+  <div class="card lb-card" style="margin-top:16px"><div id="lbout"></div></div></div>`;
+  lbRender();
 }
 
 /* ================= DOCS ================= */
@@ -487,6 +579,11 @@ document.addEventListener('click', async e => {
     case 'addsrc': rdata(r).sources.push({}); save(); return route();
     case 'copyrows': return copy(sourcesTSV(r));
     case 'print': return window.print();
+    case 'lbcopy': return copy(LB_VIEW_JSON);
+    case 'lbsample': LB = { rows: LB_SAMPLE.map(r => ({ ...r })), title: ($('#lbtitle')?.value || '').trim() || 'Sample Company (fake data)' }; return lbRender();
+    case 'lbpaste': return lbLoad($('#lbpaste').value, ($('#lbtitle')?.value || '').trim());
+    case 'lbclear': LB = null; $('#lbpaste').value = ''; $('#lbfile').value = ''; $('#lberr').innerHTML = ''; return lbRender();
+    case 'lbprint': if (!LB) return toast('Load a chart first'); return window.print();
     case 'sheet': { const b = new Blob([buildSheet(r)], { type: 'text/plain' }); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = r.name.replace(/\W+/g, '-') + '-build-sheet.txt'; a.click(); return; }
     case 'resetsb': S.sentence = emptySentence(); save(); return route();
     case 'genflow': S.recipeId = 'custom'; S.view = 'preview'; S.wzStep = 0; S.gstep = 0; S.sel = null; delete S.data.custom; save(); return route();
@@ -526,6 +623,13 @@ document.addEventListener('input', e => {
     if (t.tagName === 'SELECT' || t.type === 'checkbox') route();
     else { t.classList.toggle('st-user', !!t.value); const m = sentenceMissing(s); const b = $('[data-act="genflow"]'); if (b) { b.disabled = !!m.length; b.nextElementSibling.textContent = m.length ? 'Still needed: ' + m.join(', ') : 'Ready.'; } }
   }
+});
+
+document.addEventListener('change', e => {
+  if (e.target.id !== 'lbfile' || !e.target.files[0]) return;
+  const f = e.target.files[0], rd = new FileReader();
+  rd.onload = () => lbLoad(rd.result, ($('#lbtitle')?.value || '').trim() || f.name.replace(/\.\w+$/, ''));
+  rd.readAsText(f);
 });
 
 document.addEventListener('keydown', e => {

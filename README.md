@@ -8,7 +8,7 @@ links to Microsoft Learn.
   realistic designer preview with every field called out (red = still needed, green = you filled it,
   sky blue = the tool filled it), optional dependency arrows, and an immersive Guided Build.
 - **Error Help**: Mode A matches pasted error text offline. Mode B lets AI read a **redacted** screenshot.
-- **Office Toolkit**, **OneNote (v2 plan)**, **Docs Library**.
+- **Office Toolkit**, **OneNote**, **Line & Block** (SharePoint view JSON + a printable chart drawn from a CSV export, kept only in the browser tab), **Docs Library**.
 
 No build step. It's plain HTML/CSS/JS plus a tiny Cloudflare Worker for the AI endpoint.
 
@@ -32,7 +32,7 @@ No build step. It's plain HTML/CSS/JS plus a tiny Cloudflare Worker for the AI e
 Already wired by `wrangler.jsonc`. Workers AI has a free daily allowance.
 
 ### 5. Use it from your AUDS computer
-Open your `pages.dev` URL in Edge → enter your email → enter the PIN. If the site is blocked by
+Open your `workers.dev` URL in Edge → enter your email → enter the PIN. If the site is blocked by
 the network, that's a local policy. Don't try to work around it.
 
 ## Privacy rules built in
@@ -46,7 +46,7 @@ the network, that's a local policy. Don't try to work around it.
 |---|---|
 | `index.html`, `css/app.css` | Shell and styles |
 | `js/app.js` | Pages, router, state (saved in your browser's localStorage) |
-| `js/recipes.js` | Recipes: Roster Merge, Tasking Tracker, Outlook Group Sync, Training Calendar Sync, Monthly Personnel Page |
+| `js/recipes.js` | Recipes: Roster Merge, Tasking Tracker, Outlook Group Sync, Training Calendar Sync, Monthly Personnel Page, Living Line & Block |
 | `js/catalog.js` | Connector/action catalog, DoD availability, Microsoft Learn links |
 | `js/designer.js` | Fake Power Automate designer, callouts, dependency arrows |
 | `js/builder.js` | Sentence builder and plain-English matcher |
