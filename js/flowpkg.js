@@ -30,6 +30,38 @@ function recurrence(trg, R) {
   return { Recurrence: { recurrence: rec, type: 'Recurrence' } };
 }
 
+// Picker values Power Automate checks while SAVING an import (it looks up the Excel
+// table, calendar or notebook). Typed names fail that check ("drive id appears to be
+// malformed"), so the package sends placeholder expressions instead: the check is
+// skipped, the import saves, and you re-pick each dropdown once in the designer.
+const PICKERS = {
+  GetItems: { conn: 'shared_excelonlinebusiness', keys: ['source', 'drive', 'file', 'table'], what: 'Location, Document Library, File and Table' },
+  V4CalendarPostItem: { keys: ['table'], fill: 'PICK-YOUR-CALENDAR', what: 'Calendar id' },
+  V4CalendarPatchItem: { keys: ['table'], fill: 'PICK-YOUR-CALENDAR', what: 'Calendar id' },
+  CalendarDeleteItem_V2: { keys: ['calendar'], fill: 'PICK-YOUR-CALENDAR', what: 'Calendar id' },
+  GetPagesInSection: { keys: ['notebookKey', 'sectionId'], fill: { notebookKey: 'PICK-YOUR-NOTEBOOK', sectionId: 'PICK-YOUR-SECTION' }, what: 'Notebook Key and Notebook section' },
+  CreatePageInSection: { keys: ['notebookKey', 'sectionId'], fill: { notebookKey: 'PICK-YOUR-NOTEBOOK', sectionId: 'PICK-YOUR-SECTION' }, what: 'Notebook Key and Notebook section' },
+};
+const asExpr = v => `@{'${String(v).replace(/'/g, "''")}'}`;
+function placeholderPickers(actions, fixes = []) {
+  for (const [name, a] of Object.entries(actions || {})) {
+    const h = a.inputs && a.inputs.host, rule = h && PICKERS[h.operationId];
+    if (rule && (!rule.conn || rule.conn === h.connectionName)) {
+      const p = a.inputs.parameters || (a.inputs.parameters = {}); let changed = false;
+      rule.keys.forEach(k => {
+        const cur = p[k];
+        if (typeof cur === 'string' && cur.startsWith('@')) return;              // already an expression
+        const fill = cur ?? (typeof rule.fill === 'object' ? rule.fill[k] : rule.fill);
+        if (fill !== undefined) { p[k] = asExpr(fill); changed = true; }
+      });
+      if (changed) fixes.push(`${name.replace(/_/g, ' ')}: pick ${rule.what} again from the dropdowns (they import as placeholders so the import can save).`);
+    }
+    placeholderPickers(a.actions, fixes);
+    if (a.else) placeholderPickers(a.else.actions, fixes);
+  }
+  return fixes;
+}
+
 // Every connector the actions use (host.connectionName), in first-seen order.
 function connectorsIn(obj, out = new Set()) {
   if (Array.isArray(obj)) obj.forEach(x => connectorsIn(x, out));
@@ -48,7 +80,8 @@ export function flowPackage(r, inputs, now = new Date()) {
   if (!s.tryOp) return null;
   const missing = [...new Set([...s.missing, ...s.catchMissing])];
 
-  const actions = { Try: { ...s.tryOp, runAfter: {} }, Catch: s.catchScope };
+  const actions = JSON.parse(JSON.stringify({ Try: { ...s.tryOp, runAfter: {} }, Catch: s.catchScope }));
+  const pickFixes = placeholderPickers(actions);
   const conns = [...connectorsIn(actions)];
   const flowId = uuid();
   const apiRes = {}, connRes = {}, refs = {};
@@ -103,7 +136,10 @@ export function flowPackage(r, inputs, now = new Date()) {
     'Microsoft.Flow/flows/manifest.json': JSON.stringify({ packageSchemaVersion: '1.0', flowAssets: { assetPaths: [flowId] } }),
     'manifest.json': JSON.stringify(manifest),
   };
-  return { files, missing, notes: s.notes, connectors: conns.map(c => CONNECTORS[c] || c), name };
+  // Package notes: the placeholder fixes replace the paste-time picker notes for the same cards.
+  const covered = new Set(pickFixes.map(n => n.split(':')[0]));
+  const notes = [...pickFixes, ...s.notes.filter(n => !/pick|dropdown/i.test(n) || ![...covered].some(c => n.includes(c)))];
+  return { files, missing, notes, connectors: conns.map(c => CONNECTORS[c] || c), name };
 }
 
 /* ---------- tiny zip writer (stored, no compression) ---------- */

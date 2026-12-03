@@ -1,5 +1,10 @@
 // Offline error library (Mode A). Patterns are matched case-insensitively against pasted error text.
 export const ERRORS = [
+  { id: 'importpicker', title: 'Import failed: “dynamic operation … drive id appears to be malformed”',
+    p: [/DynamicOperationRequestClientFailure/i, /drive id appears to be malformed/i, /not a valid drive/i, /Flow save failed with code/i],
+    cause: 'While saving an imported (or pasted) flow, Power Automate looked up an Excel table, calendar or notebook using a typed name. Those pickers need internal IDs (the library is really a drive ID like b!x7Kq…), so the lookup failed. Packages made before 3 Dec 2026 typed the names in.',
+    fix: ['Download the flow package again from the recipe (Review & export, or the Guided Build shortcut): picker fields now import as placeholders (PICK-YOUR-CALENDAR etc.) so the save is skipped.', 'Import it again with Create as new.', 'Open the flow and pick Location → Document Library → File → Table (and any Calendar / Notebook / Section) from their dropdowns, in that order.', 'Save → Flow checker. If one still errors, delete that card and add it fresh from the + menu with the same name.'],
+    docs: ['copyPaste', 'excel'] },
   { id: 'nullprop', title: 'A column is missing or was renamed in a source file',
     p: [/expects its parameter.*(string|array).*null/i, /property '.*' (doesn't|does not) exist/i, /cannot be evaluated because property/i],
     cause: 'An expression reached for a value that was blank or not there. Most often a header in an Excel source changed (for example “DODID” became “DoD ID”, or gained a trailing space).',
