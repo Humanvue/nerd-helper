@@ -1371,6 +1371,78 @@ function lineBlockRecipe() {
 }
 
 /* ------------------------------------------------------------------ */
+
+/* ------------------------------------------------------------------ */
+/* Failure alerts: wrap every recipe in Try / Catch scopes              */
+/* (Microsoft's documented pattern: Scope + Run after + result())       */
+/* ------------------------------------------------------------------ */
+const FLOW = "workflow()?['tags']?['flowDisplayName']";
+const FIRST_FAIL = "first(body('Failed_steps'))";
+const ERR_MSG = `coalesce(${FIRST_FAIL}?['error']?['message'], ${FIRST_FAIL}?['outputs']?['body']?['error']?['message'], 'Open the run to see the details.')`;
+export const ALERT = {
+  failC: "@or(equals(item()?['status'], 'Failed'), equals(item()?['status'], 'TimedOut'))",
+  runLink: "concat('https://make.powerautomate.appsplatform.us/environments/', workflow()?['tags']?['environmentName'], '/flows/', workflow()?['tags']?['logicAppName'], '/runs/', workflow()?['run']?['name'])",
+  subj: `Flow failed: @{${FLOW}}`,
+  body: `<p><b>@{${FLOW}}</b> failed at @{formatDateTime(utcNow(), 'dd MMM yyyy HHmm')} UTC.</p>`
+    + `<p><b>Step that failed:</b> @{replace(coalesce(${FIRST_FAIL}?['name'], 'unknown'), '_', ' ')}<br><b>Error:</b> @{${ERR_MSG}}</p>`
+    + `<p><a href="@{outputs('Run_link')}">Open this run</a> to see exactly which action went red.</p>`,
+  termMsg: `@{${ERR_MSG}}`,
+};
+
+function withAlerts(r) {
+  const [trg, ...rest] = r.nodes;
+  const tryN = { id: 'try', title: 'Try', rename: true, type: 'scope', ic: 'ctl', g: '▤', conn: 'Control', doc: 'scopes', search: 'Scope', fields: [], children: rest };
+  const catchN = { id: 'catch', title: 'Catch', rename: true, type: 'scope', ic: 'ctl', g: '▤', conn: 'Control', doc: 'errors', search: 'Scope', fields: [],
+    settings: [{ id: 'ra', label: 'Run after → Try', kind: 'auto', v: 'has failed + has timed out (untick is successful)', why: 'Catch only runs when something inside Try breaks.' }],
+    children: [
+      { id: 'fail', title: 'Failed steps', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'dataOps', search: 'Filter array',
+        fields: [{ id: 'from', label: 'From', req: true, kind: 'auto', v: "result('Try')", expr: true, why: 'Lists every top-level step inside Try with its status and error.' },
+          { id: 'cond', label: 'Condition (Edit in advanced mode)', req: true, kind: 'auto', v: ALERT.failC, expr: true, why: 'Keeps only the step(s) that failed or timed out.' }] },
+      { id: 'rlink', title: 'Run link', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'expr', search: 'Compose',
+        fields: [{ id: 'in', label: 'Inputs', req: true, kind: 'auto', v: ALERT.runLink, expr: true, why: 'A link straight to this run in the DoD Power Automate portal.' }] },
+      { id: 'amail', title: 'Send an email (V2)', ic: 'ol', g: 'O', conn: 'Office 365 Outlook', doc: 'outlook', search: 'Send an email (V2)',
+        fields: [{ id: 'to', label: 'To', req: true, kind: 'user', v: '{{me}}' },
+          { id: 'subj', label: 'Subject', req: true, kind: 'auto', v: ALERT.subj },
+          { id: 'body', label: 'Body (code view </>)', kind: 'auto', v: ALERT.body, why: 'Says which step broke, the error, and links to the run.' },
+          { id: 'imp', label: 'Importance', kind: 'auto', v: 'High' }] },
+      { id: 'term', title: 'Terminate', ic: 'ctl', g: '■', conn: 'Control', doc: 'errors', search: 'Terminate',
+        fields: [{ id: 'st', label: 'Status', req: true, kind: 'auto', v: 'Failed', why: 'Without this the run shows green, because Catch “succeeded”.' },
+          { id: 'code', label: 'Code', kind: 'auto', v: 'TryFailed' }, { id: 'msg', label: 'Message', kind: 'auto', v: ALERT.termMsg }] },
+    ] };
+  const nodes = [trg, tryN, catchN];
+  numberNodes(nodes);
+
+  const inputs = r.inputs.some(i => i.id === 'me')
+    ? r.inputs.map(i => i.id === 'me' ? { ...i, label: i.label.replace(/\)$/, ' + failure alerts)') } : i)
+    : [...r.inputs, { id: 'me', label: 'Your email (failure alerts)', req: true, ph: 'first.m.last.mil@army.mil', help: 'If any step fails, the flow emails you which one and why.' }];
+
+  const steps = r.steps.map(s => ({ ...s }));
+  const tryStep = { ch: steps[steps.findIndex(s => s.screen === 'designer')].ch, screen: 'designer', show: ['trg', 'try'], sel: 'try', panel: 'params', target: '[data-node="try"]',
+    title: 'Add the “Try” box first',
+    do: ['Under the trigger: **+** → search [[v:Scope]] → **Scope** → rename [[v:Try]]', 'Build **every** step that follows **inside** Try (use the **+** inside the box)'],
+    why: 'If anything inside Try fails, the Catch box you add near the end emails you which step broke. No more silent failures.', doc: 'scopes' };
+  steps.splice(steps.findIndex(s => s.screen === 'designer'), 0, tryStep);
+
+  let tc = r.chapters.findIndex(c => /^Test/.test(c)); if (tc < 0) tc = r.chapters.length - 1;
+  const chapters = [...r.chapters.slice(0, tc), 'Failure alerts', ...r.chapters.slice(tc)];
+  steps.forEach(s => { if (s.ch >= tc) s.ch++; });
+  const show = ['all'];
+  const catchSteps = [
+    { ch: tc, screen: 'designer', show, sel: 'catch', panel: 'settings', target: '[data-node="catch"]', title: 'Add the “Catch” box',
+      do: ['Collapse **Try**. Click the **+** **below** it (outside the box) → **Scope** → rename [[v:Catch]]', 'Catch → **Settings** → **Run after** → Try: tick **has failed** and **has timed out**, untick **is successful**'],
+      why: 'Catch is skipped on a good day and only runs when something breaks.', doc: 'errors' },
+    { ch: tc, screen: 'designer', show, sel: 'fail', panel: 'params', target: '[data-field="fail.cond"]', title: 'Find the step that failed',
+      do: ['Inside Catch: **Filter array** → rename [[v:Failed steps]] → From fx [[v:' + "result('Try')" + ']]', `Edit in advanced mode: [[v:${ALERT.failC}]]`, `**Compose** → rename [[v:Run link]] → fx [[v:${ALERT.runLink}]]`],
+      why: 'result() reports each top-level step in Try. A failure inside a loop shows as the loop’s name; the run link takes you to the exact red action.' },
+    { ch: tc, screen: 'designer', show, sel: 'amail', panel: 'params', target: '[data-node="amail"]', title: 'Email yourself, then mark the run failed',
+      do: ['**Send an email (V2)** → To [[v:{{me}}]] · Importance [[v:High]]', `Subject: [[v:${ALERT.subj}]]`, 'Body: code view **</>** → paste [[v:' + ALERT.body + ']]', `**Terminate** → Status [[v:Failed]] · Code [[v:TryFailed]] · Message [[v:${ALERT.termMsg}]]`],
+      check: 'Test it once: type a wrong list name in one step, run the flow, and you get the alert email. Then fix the name.',
+      alt: 'Want a record too? Add a SharePoint **Create item** into a [[v:Flow Errors]] list (Title = flow name, Step, Error, RunLink) before Terminate.', doc: 'errors' },
+  ];
+  steps.splice(steps.findIndex(s => s.ch > tc), 0, ...catchSteps);
+  return { ...r, inputs, nodes, chapters, steps, deps: [...(r.deps || []), ['n:try', 'f:fail.from', 'result()']] };
+}
+
 export const RECIPES = [
   mergeRecipe({
     id: 'roster', name: 'Roster Merge', icon: '🪖',
@@ -1439,6 +1511,6 @@ export const RECIPES = [
   oneNoteMonthlyRecipe(),
   trainingPlanRecipe(),
   lineBlockRecipe(),
-];
+].map(withAlerts);
 
 export function getRecipe(id) { return RECIPES.find(r => r.id === id); }
