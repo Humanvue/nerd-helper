@@ -471,7 +471,9 @@ function calSyncRecipe() {
   const cs = h => `coalesce(${c(h)}, '')`;
   const key = `trim(string(${c('colId')}))`;
   const dt = h => `formatDateTime(${c(h)}, 'yyyy-MM-ddTHH:mm:ss')`;
-  const att = `if(empty(${c('colAtt')}), '{{attendees}}', ${c('colAtt')})`;
+  const audKey = `concat(',', toLower(replace(replace(replace(${cs('colAud')}, ' ', ''), ';', ','), '/', ',')), ',')`;
+  const audMatch = `@contains(${audKey}, concat(',', toLower(replace(item()?['Title'], ' ', '')), ','))`;
+  const att = `if(not(empty(${c('colAtt')})), ${c('colAtt')}, if(empty(body('Match_audience')), '{{attendees}}', join(body('Audience_emails'), ';')))`;
   const nowLocal = "convertFromUtc(utcNow(), '{{tz}}', 'yyyy-MM-ddTHH:mm:ss')";
   const cancelled = `equals(toLower(trim(${cs('colStatus')})), 'cancelled')`;
   const fp = `concat(${key}, '|', ${cs('colTitle')}, '|', ${dt('colStart')}, '|', ${dt('colEnd')}, '|', ${cs('colLoc')}, '|', ${cs('colOIC')}, '|', ${cs('colUniform')}, '|', ${att}, '|', ${cs('colStatus')})`;
@@ -508,8 +510,10 @@ function calSyncRecipe() {
     { id: 'colOIC', label: 'Column: OIC / POC', def: 'OIC' },
     { id: 'colUniform', label: 'Column: uniform', def: 'Uniform' },
     { id: 'colStatus', label: 'Column: status (Cancelled = cancel the meeting)', def: 'Status' },
-    { id: 'colAtt', label: 'Column: attendees (optional, emails separated by ;)', def: 'Attendees', help: 'Leave the cells blank to use the default invite list below.' },
-    { id: 'attendees', label: 'Default invite list', req: true, ph: 'your.email@army.mil', help: 'Start with ONLY your own email. Switch to the unit group email after the first clean test.' },
+    { id: 'colAud', label: 'Column: audience', def: 'Audience', help: 'Values like “All”, “Leaders”, “1PLT, 2PLT”. Several audiences in one cell work (comma, ; or /).' },
+    { id: 'colAtt', label: 'Column: extra attendees (optional override)', def: 'Attendees', help: 'Emails here REPLACE the audience for that one event. Usually leave blank.' },
+    { id: 'audList', label: 'Audience map list name', def: 'Audience Map', help: 'One row per audience value → who gets invited.' },
+    { id: 'attendees', label: 'Fallback invite list (unknown audience)', req: true, ph: 'your.email@army.mil', help: 'Used when the Audience cell is blank or not in the map. Keep it as YOUR email so you notice typos.' },
     { id: 'tz', label: 'Time zone', def: 'Eastern Standard Time', type: 'select',
       options: [['Eastern Standard Time', 'Eastern'], ['Central Standard Time', 'Central'], ['Mountain Standard Time', 'Mountain'], ['US Mountain Standard Time', 'Arizona'], ['Pacific Standard Time', 'Pacific'], ['Alaskan Standard Time', 'Alaska'], ['Hawaiian Standard Time', 'Hawaii'], ['W. Europe Standard Time', 'Germany / Italy'], ['Korea Standard Time', 'Korea'], ['Tokyo Standard Time', 'Japan']] },
     { id: 'logList', label: 'Sync log list name', def: 'Calendar Sync Log', help: 'The flow’s memory: which Outlook meeting belongs to which event ID.' },
@@ -534,6 +538,8 @@ function calSyncRecipe() {
       ], settings: [{ id: 'pag', label: 'Pagination', kind: 'auto', v: 'On · Threshold 5000', why: 'Default is only 256 rows.' }] },
     { id: 'log', title: 'Get sync log', rename: true, ic: 'sp', g: 'S', conn: 'SharePoint', badge: '3', doc: 'getItems', search: 'Get items',
       fields: [SITE, LOG, { id: 'top', label: 'Top Count', kind: 'auto', v: '5000', why: 'Default is only 100 items.' }] },
+    { id: 'aud', title: 'Get audience map', rename: true, ic: 'sp', g: 'S', conn: 'SharePoint', badge: '3b', doc: 'getItems', search: 'Get items',
+      fields: [SITE, { id: 'list', label: 'List Name', req: true, kind: 'user', v: '{{audList}}' }] },
     { id: 'up', title: 'Upcoming events', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', badge: '4', doc: 'dataOps', search: 'Filter array',
       fields: [
         { id: 'from', label: 'From', req: true, kind: 'auto', v: "outputs('List_training_events')?['body/value']", expr: true },
@@ -543,6 +549,16 @@ function calSyncRecipe() {
       fields: [{ id: 'from', label: 'Select an output from previous steps', req: true, kind: 'auto', v: "body('Upcoming_events')", expr: true }],
       settings: [{ id: 'conc', label: 'Concurrency control', kind: 'auto', v: 'Off (one at a time)', why: 'Parallel runs can both decide “new” and create the same meeting twice.' }],
       children: [
+        { id: 'ma', title: 'Match audience', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', badge: '5a', doc: 'dataOps', search: 'Filter array',
+          fields: [
+            { id: 'from', label: 'From', req: true, kind: 'auto', v: "outputs('Get_audience_map')?['body/value']", expr: true },
+            { id: 'cond', label: 'Condition (Edit in advanced mode)', req: true, kind: 'auto', v: audMatch, expr: true, why: 'Every Audience Map row named in this event’s Audience cell. Ignores spaces and capitals.' },
+          ] },
+        { id: 'ae', title: 'Audience emails', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', badge: '5b', doc: 'dataOps', search: 'Select',
+          fields: [
+            { id: 'from', label: 'From', req: true, kind: 'auto', v: "body('Match_audience')", expr: true },
+            { id: 'map', label: 'Map (switch to text mode)', req: true, kind: 'auto', v: "item()?['Emails']", expr: true },
+          ] },
         { id: 'fp', title: 'Fingerprint', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', badge: '6', doc: 'dataOps', search: 'Compose',
           fields: [{ id: 'in', label: 'Inputs', req: true, kind: 'auto', v: fp, expr: true, why: 'Every value that matters, glued together. If it matches the log, nothing changed.' }] },
         { id: 'find', title: 'Find in log', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', badge: '7', doc: 'dataOps', search: 'Filter array',
@@ -631,22 +647,26 @@ function calSyncRecipe() {
         ] }] },
   ];
 
+  // Number the cards in canvas order (1, 2, 3 …)
+  let nb = 0; const num = list => list.forEach(n => { n.badge = String(++nb); ['children', 'yes', 'no'].forEach(k => n[k] && num(n[k])); });
+  num(nodes);
+
   const deps = [
     ['in:file', 'f:rows.file', 'workbook'], ['in:logList', 'f:log.list', 'memory'],
     ['n:rows', 'f:up.from', 'all rows'], ['n:up', 'f:loop.from', 'future only'],
     ['n:log', 'f:find.from', 'what we made before'], ['n:fp', 'f:cChg.left', 'compare'],
     ['n:find', 'f:cNew.left', 'found?'], ['n:crt', 'f:lnew.eid', 'meeting ID'],
-    ['n:rows', 'f:keys.from', ''], ['n:keys', 'f:orph.cond', 'still in workbook?'], ['in:attendees', 'f:crt.att', 'invitees'],
+    ['n:rows', 'f:keys.from', ''], ['n:keys', 'f:orph.cond', 'still in workbook?'], ['in:audList', 'f:aud.list', 'who is who'], ['n:aud', 'f:ma.from', ''], ['n:ma', 'f:ae.from', ''], ['n:ae', 'f:crt.att', 'invitees'],
   ];
 
   const chapters = ['Prep the workbook & log', 'Create the flow', 'Read workbook & memory', 'Loop safely', 'New → create meeting', 'Changed → update or cancel', 'Clean up removed events', 'Test with only you invited'];
   const s = [];
   const add = o => s.push(o);
-  const ALL = ['trg', 'rows', 'log', 'up', 'loop', 'fp', 'find', 'cNew', 'crt', 'lnew', 'cChg', 'cCan', 'del', 'ldel', 'upd', 'lupd', 'keys', 'orph', 'cOrph', 'oLoop', 'odel', 'olog', 'warn'];
+  const ALL = ['trg', 'rows', 'log', 'aud', 'up', 'loop', 'ma', 'ae', 'fp', 'find', 'cNew', 'crt', 'lnew', 'cChg', 'cCan', 'del', 'ldel', 'upd', 'lupd', 'keys', 'orph', 'cOrph', 'oLoop', 'odel', 'olog', 'warn'];
   const upTo = id => ALL.slice(0, ALL.indexOf(id) + 1);
 
   // Ch 0
-  add({ ch: 0, screen: 'sp', sp: 'cols', spCols: ['{{colId}}', '{{colTitle}}', '{{colStart}}', '{{colEnd}}', '{{colLoc}}', '{{colOIC}}', '{{colUniform}}', '{{colStatus}}', '{{colAtt}}'], spTypes: ['ID (never changes)', 'Excel column', 'Date + time', 'Date + time', 'Excel column', 'Excel column', 'Excel column', 'Cancelled = cancel', 'Optional emails'], target: '.sp-cols', title: 'Give every event a permanent ID',
+  add({ ch: 0, screen: 'sp', sp: 'cols', spCols: ['{{colId}}', '{{colTitle}}', '{{colStart}}', '{{colEnd}}', '{{colLoc}}', '{{colOIC}}', '{{colUniform}}', '{{colStatus}}', '{{colAud}}', '{{colAtt}}'], spTypes: ['ID (never changes)', 'Excel column', 'Date + time', 'Date + time', 'Excel column', 'Excel column', 'Excel column', 'Cancelled = cancel', 'Who is invited', 'Optional override'], target: '.sp-cols', title: 'Give every event a permanent ID',
     text: 'This is why your first version made extra events: without an ID that never changes, a flow cannot tell “same event, new time” from “brand-new event”.',
     do: ['Add a [[v:{{colId}}]] column as the **first** column of the table', 'Fill it with IDs like [[v:TRG-0001]]. Never reuse or renumber them', 'Add this to your GenAI prompt: [[v:Keep the EventID column. Reuse the existing EventID for any event that already exists, even if its date, time, or name changed. Give new events the next unused ID. Never renumber.]]'],
     why: 'Moved dates become **updates** that slide on everyone’s calendar, not a second meeting.' });
@@ -656,9 +676,14 @@ function calSyncRecipe() {
   add({ ch: 0, screen: 'sp', sp: 'cols', spCols: ['Title', 'EventId', 'Fingerprint', 'Start'], spTypes: ['exists already (holds the workbook ID)', 'Single line of text', 'Multiple lines of text', 'Single line of text'], target: '.sp-cols', title: 'Create the “{{logList}}” list',
     do: ['On [[v:{{site}}]]: **+ New → List → Blank list** → [[v:{{logList}}]]', 'Single line of text: [[v:EventId]] [[v:Start]]', 'Multiple lines of text: [[v:Fingerprint]]'],
     why: 'Title holds the workbook ID. EventId holds Outlook’s meeting ID. That link is the flow’s memory.' });
+  add({ ch: 0, screen: 'sp', sp: 'cols', spCols: ['Title', 'Emails'], spTypes: ['the Audience value, e.g. Leaders', 'Multiple lines of text: group and/or personal emails, separated by ;'], target: '.sp-cols', title: 'Create the “{{audList}}” list',
+    text: 'This decides who each event invites, based on its **{{colAud}}** cell.',
+    do: ['**+ New → List → Blank list** → [[v:{{audList}}]]', 'Add a **Multiple lines of text** column: [[v:Emails]]', 'Paste your rows from this site’s **Review & export** step (Edit in grid view → Ctrl+V)', 'Title must match the words used in the workbook’s {{colAud}} column (capitals and spaces do not matter)'],
+    why: 'New audience later = new row here. The flow does not change. An event for “1PLT, 2PLT” invites both.',
+    check: 'One row per audience, each with group emails.' });
   add({ ch: 0, screen: 'pa-home', target: '[data-home="create"]', title: 'Who gets invited?',
     text: 'You will be the meeting **organizer**, so every change you push lands on everyone’s calendar.',
-    do: ['Best: invite the unit’s **Microsoft 365 group** email. Events appear on the shared group calendar', 'Or a **distribution list**. Every member gets the invite', 'For the first test, invite **only yourself**: [[v:{{attendees}}]]'],
+    do: ['In the Audience Map, each Emails cell can mix **Outlook group emails** and **individual emails**, e.g. [[v:unit-leaders@army.mil; john.a.doe.mil@army.mil]]', 'Microsoft 365 group email: events also land on the shared group calendar', 'For the first test, put **only your email** in every Emails cell'],
     why: 'Organizer = owner. If you PCS, hand the flow and meetings off before you leave (re-run with a new organizer).' });
 
   // Ch 1
@@ -672,6 +697,8 @@ function calSyncRecipe() {
     do: ['+ → **List rows present in a table** (Excel Online (Business)) → rename [[v:List training events]]', 'Location [[v:{{site}}]] · Library [[v:{{lib}}]] · File [[v:{{file}}]] · Table [[v:{{table}}]]', 'Show all → DateTime Format: [[v:ISO 8601]]', 'Settings → Pagination **On**, Threshold [[v:5000]]'], doc: 'excel' });
   add({ ch: 2, screen: 'designer', show: upTo('log'), sel: 'log', panel: 'params', target: '[data-field="log.list"]', title: 'Read the memory',
     do: ['+ → **Get items** (SharePoint) → rename [[v:Get sync log]]', 'Site [[v:{{site}}]] · List [[v:{{logList}}]] · Top Count [[v:5000]]'] });
+  add({ ch: 2, screen: 'designer', show: upTo('aud'), sel: 'aud', panel: 'params', target: '[data-node="aud"]', title: 'Read the audience map',
+    do: ['+ → **Get items** → rename [[v:Get audience map]]', 'Site [[v:{{site}}]] · List [[v:{{audList}}]]'] });
   add({ ch: 2, screen: 'designer', show: upTo('up'), sel: 'up', panel: 'params', target: '[data-field="up.cond"]', title: 'Only future events',
     do: ['+ → **Filter array** → rename [[v:Upcoming events]]', "From: [[v:outputs('List_training_events')?['body/value']]]", `Edit in advanced mode: [[v:${upcoming}]]`],
     why: 'Past events stay as they are. Nobody gets an invite to last quarter’s range day.' });
@@ -680,6 +707,11 @@ function calSyncRecipe() {
   add({ ch: 3, screen: 'designer', show: upTo('loop'), sel: 'loop', panel: 'settings', target: '[data-field="loop.conc"]', title: 'Loop one event at a time',
     do: ['+ → **For each** → rename [[v:For each upcoming event]] → [[v:' + "body('Upcoming_events')" + ']]', 'Its **Settings** tab → **Concurrency control**: leave **Off**'],
     why: 'Second cause of duplicates: parallel branches checking the log at the same moment.' });
+  add({ ch: 3, screen: 'designer', show: upTo('ma'), sel: 'ma', panel: 'params', target: '[data-field="ma.cond"]', title: 'Match the event’s audience',
+    do: ['Inside the loop: **Filter array** → rename [[v:Match audience]]', "From: [[v:outputs('Get_audience_map')?['body/value']]]", `Advanced mode: [[v:${audMatch}]]`] });
+  add({ ch: 3, screen: 'designer', show: upTo('ae'), sel: 'ae', panel: 'params', target: '[data-field="ae.map"]', title: 'Collect their emails',
+    do: ['**Select** → rename [[v:Audience emails]]', "From: [[v:body('Match_audience')]]", "Text mode Map: [[v:item()?['Emails']]]"],
+    why: 'Create meeting joins these with “;” into its attendee list.' });
   add({ ch: 3, screen: 'designer', show: upTo('fp'), sel: 'fp', panel: 'params', target: '[data-field="fp.in"]', title: 'Fingerprint the row',
     do: ['Inside the loop: **Compose** → rename [[v:Fingerprint]]', `Inputs (fx): [[v:${fp}]]`] });
   add({ ch: 3, screen: 'designer', show: upTo('find'), sel: 'find', panel: 'params', target: '[data-field="find.cond"]', title: 'Look it up in memory',
@@ -712,16 +744,21 @@ function calSyncRecipe() {
 
   // Ch 7
   add({ ch: 7, screen: 'designer', show: ['all'], target: '[data-cmd="test"]', title: 'First run: only you invited',
-    do: ['Default invite list = **your email only**, Attendees column empty', '**Save → Flow checker → Test → Run flow**', 'Check your calendar: one meeting per upcoming row'], alt: 'Errors? Paste them into **Error Help**.' });
+    do: ['Every Emails cell in [[v:{{audList}}]] = **your email only**; Attendees column empty', '**Save → Flow checker → Test → Run flow**', 'Check your calendar: one meeting per upcoming row', 'Open a few: the body shows the event ID; a meeting for an unknown audience means a typo in {{colAud}}'], alt: 'Errors? Paste them into **Error Help**.' });
   add({ ch: 7, screen: 'run', target: '.runs tr.ok', title: 'Prove there are no duplicates',
     do: ['Run the test **again** without changing anything: the run should do **nothing** (no new meetings)', 'Change one event’s time in the workbook → run → that one meeting moves', 'Set one Status to [[v:Cancelled]] → run → it disappears'],
     check: 'Second run creates zero meetings. That is the duplicate bug, fixed. 🎉' });
   add({ ch: 7, screen: 'run', target: '.runs tr.ok', title: 'Go live',
-    do: ['Change the default invite list (or Attendees column) to the unit group email. The next run sends one invite each, as updates', 'Delete the extra events your old flow made (search your calendar for their names)', 'Leave the flow **On**'] });
+    do: ['Put the real group emails in [[v:{{audList}}]]. The next run updates every meeting once and invites the right groups', 'Delete the extra events your old flow made (search your calendar for their names)', 'Leave the flow **On**'] });
 
   return { id: 'calsync', name: 'Training Calendar Sync', icon: '📅', flowName: 'Training Calendar Sync',
     summary: 'Turn the master training workbook into real Outlook meetings: creates new events, moves changed ones, cancels removed or “Cancelled” ones. No duplicates.',
-    inputs, nodes, deps, chapters, steps: s, lists2: { listInput: 'logList', label: 'Create this list:', cols: ['Title', 'EventId', 'Fingerprint (multi-line)', 'Start'] } };
+    inputs, srcFields: [
+      { id: 'name', label: 'Audience value (as written in the workbook)', req: true, ph: 'Leaders' },
+      { id: 'emails', label: 'Invite these (Outlook groups and/or people, separate with ;)', req: true, ph: 'unit-leaders@army.mil; john.a.doe.mil@army.mil', help: 'Mix freely: Outlook group emails AND individual emails in one cell. For the first test, put only your own email.' },
+    ],
+    rows: { step: 'Audiences', item: 'Audience', add: '+ Add another audience', listInput: 'audList', header: ['Title', 'Emails'], tsv: r => [r.name || '', r.emails || ''] },
+    nodes, deps, chapters, steps: s, lists2: { listInput: 'logList', label: 'Also create the sync log list:', cols: ['Title', 'EventId', 'Fingerprint (multi-line)', 'Start'] } };
 }
 
 /* ------------------------------------------------------------------ */

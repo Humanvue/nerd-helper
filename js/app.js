@@ -138,11 +138,16 @@ function renderPreview(r, head) {
   refreshPreview(r);
 }
 
+// Wide flows scroll sideways: start with the main column centered
+function centerCanvas() { document.querySelectorAll('.canvas').forEach(cv => { cv.scrollLeft = (cv.scrollWidth - cv.clientWidth) / 2; }); }
+
 function refreshPreview(r) {
   const inp = effInputs(r);
   const flowName = r.flowName || r.name;
+  const prevX = $('#designer .canvas')?.scrollLeft;
   $('#designer').innerHTML = renderDesigner(r, inp, { show: ['all'], sel: S.sel, panel: S.tab, depsOn: S.deps, flowName });
   $('#legend').innerHTML = renderLegend(r, inp);
+  const cv = $('#designer .canvas'); if (cv) { if (prevX == null) requestAnimationFrame(centerCanvas); else cv.scrollLeft = prevX; }
   const miss = missingCount(r);
   const mc = $('#misscount'); if (mc) mc.innerHTML = miss ? `🔴 ${miss} required value${miss > 1 ? 's' : ''} still empty` : '✅ All required values filled';
   if (S.deps && r.deps.length) requestAnimationFrame(() => drawDeps($('#host'), r.deps));
@@ -239,7 +244,7 @@ function renderGuided(r, head) {
       <div class="bar"><i style="width:${pct}%"></i></div><span class="tag">⏱ ~${minsLeft} min left</span><span class="tag">🏅 ${r.chapters.filter((c, ci) => chDone(ci)).length} of ${r.chapters.length} chapters</span></div>
     <div class="gb"><aside class="rail"><h4>Mission</h4>${rail}<div class="sofar">Your flow so far${nodesSoFar}</div></aside>
       <div class="stage" id="stage">${renderScreen(r, st, inp)}${coachHTML(r, st, i, inp)}</div></div>`;
-  requestAnimationFrame(() => { placeSpotlight(st); setTimeout(() => placeSpotlight(st), 120); });
+  requestAnimationFrame(() => { centerCanvas(); placeSpotlight(st); setTimeout(() => placeSpotlight(st), 120); });
 }
 
 function coachHTML(r, st, i, inp, compact = false) {

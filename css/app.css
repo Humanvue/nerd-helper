@@ -264,3 +264,4 @@ details.alt summary{color:var(--pa);cursor:pointer}
   .site,.no-print{display:none!important}
   body{background:#fff}
 }
+.box>.hd>.ic,.box>.hd>span:not(.bdg){position:sticky;left:12px}.box>.hd>span:not(.bdg){left:48px;background:inherit}
