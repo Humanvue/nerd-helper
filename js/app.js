@@ -185,7 +185,10 @@ function renderWizardForm(r, step) {
       <p class="small" style="margin-top:12px"><b>2.</b> ${esc(r.lists2.label)} <b>${esc(inp[r.lists2.listInput])}</b></p>
       <div class="small mono" style="background:#f6f8f6;padding:6px;border-radius:6px">${esc(r.lists2.cols.join(', '))}</div>
       <p class="small" style="margin-top:12px"><b>3.</b> Then follow the <b>Guided Build</b> (top right) or the callout table below.</p>`;
-  } else h += `<p class="small">Follow the <b>Guided Build</b> or the callout table below.</p>`;
+  } else {
+    if (r.lists2) h += `<p class="small"><b>1.</b> ${esc(r.lists2.label)} <b>${esc(effInputs(r)[r.lists2.listInput])}</b></p><div class="small mono" style="background:#f6f8f6;padding:6px;border-radius:6px">${esc(r.lists2.cols.join(', '))}</div>`;
+    h += `<p class="small" style="margin-top:12px">Follow the <b>Guided Build</b> or the callout table below.</p>`;
+  }
   h += `<button class="btn sm" data-act="sheet" style="margin-top:8px">⬇ Download build sheet</button>${next}</div>`;
   return h;
 }
@@ -236,7 +239,7 @@ function renderGuided(r, head) {
       <div class="bar"><i style="width:${pct}%"></i></div><span class="tag">⏱ ~${minsLeft} min left</span><span class="tag">🏅 ${r.chapters.filter((c, ci) => chDone(ci)).length} of ${r.chapters.length} chapters</span></div>
     <div class="gb"><aside class="rail"><h4>Mission</h4>${rail}<div class="sofar">Your flow so far${nodesSoFar}</div></aside>
       <div class="stage" id="stage">${renderScreen(r, st, inp)}${coachHTML(r, st, i, inp)}</div></div>`;
-  requestAnimationFrame(() => placeSpotlight(st));
+  requestAnimationFrame(() => { placeSpotlight(st); setTimeout(() => placeSpotlight(st), 120); });
 }
 
 function coachHTML(r, st, i, inp, compact = false) {
@@ -264,7 +267,7 @@ function renderScreen(r, st, inp) {
     let body = '';
     if (st.sp === 'newlist') body = `<div style="display:flex;gap:10px"><span class="btn pri" data-sp="new">+ New</span><span class="btn">Page</span><span class="btn">Site contents</span></div>
       <div class="card" style="width:260px;margin-top:8px"><div>List</div><div class="muted small">Document library · Page · Space · App</div></div>`;
-    else if (st.sp === 'cols') body = `<b>${esc(resolve(st.title, inp).text)}</b><div class="sp-cols">${st.spCols.map(c => `<div class="sp-col"><b>${esc(c)}</b><span>${c === 'Title' ? 'exists already' : c === 'ColumnMap' ? 'Multiple lines of text' : /Seen|Suspense/.test(c) ? 'Date and time' : c === 'AssignedTo' ? 'Person (or text)' : 'Single line of text'}</span></div>`).join('')}<div class="sp-col" style="border-style:dashed">+ Add column</div></div>`;
+    else if (st.sp === 'cols') body = `<b>${esc(resolve(st.title, inp).text)}</b><div class="sp-cols">${st.spCols.map((c0, i) => { const c = resolve(c0, inp).text; return `<div class="sp-col"><b>${esc(c)}</b><span>${st.spTypes ? esc(st.spTypes[i] || '') : c === 'Title' ? 'exists already' : c === 'ColumnMap' ? 'Multiple lines of text' : /Seen|Suspense/.test(c) ? 'Date and time' : c === 'AssignedTo' ? 'Person (or text)' : 'Single line of text'}</span></div>`; }).join('')}<div class="sp-col" style="border-style:dashed">+ Add column</div></div>`;
     else if (st.sp === 'grid') body = `<div style="display:flex;gap:10px"><span class="btn">+ New</span><span class="btn pri" data-sp="grid">Edit in grid view</span><span class="btn">Share</span></div><div class="card" style="margin-top:12px">Title · SiteURL · Library · FilePath · TableName · ColumnMap</div>`;
     else body = `<div style="display:flex;gap:10px;align-items:center"><span class="btn">+ New</span><span class="btn">Edit in grid view</span><span class="btn pri" data-sp="view" style="margin-left:auto">All Items ▾ (views)</span></div><div class="card" style="margin-top:12px">Title · Section · AssignedTo · Suspense · Status · DocLink</div>`;
     return `<div class="fake"><div class="topbar" style="background:#036c70">SharePoint · ${esc(site)}</div><div class="body">${body}</div></div>`;
@@ -291,20 +294,29 @@ function placeSpotlight(st) {
   const tgt = st.target && stage.querySelector(st.target);
   const sr = stage.getBoundingClientRect();
   if (!tgt) { coach.style.left = '50%'; coach.style.top = '40px'; coach.style.transform = 'translateX(-50%)'; return; }
-  tgt.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  // Container headers (loops/conditions) span the whole box: aim at the icon + title only
+  const isHd = tgt.classList.contains('hd');
+  (isHd ? tgt.firstElementChild : tgt).scrollIntoView({ block: 'nearest', inline: isHd ? 'center' : 'nearest' });
   const tr = tgt.getBoundingClientRect(), pad = 8;
-  const box = { l: tr.left - sr.left - pad, t: tr.top - sr.top - pad, w: tr.width + pad * 2, h: tr.height + pad * 2 };
+  const box = { l: tr.left - sr.left - pad, t: tr.top - sr.top - pad, w: (isHd ? Math.min(tr.width, 320) : tr.width) + pad * 2, h: tr.height + pad * 2 };
+  const cv = tgt.closest('.canvas');
+  if (cv) { // keep the highlight inside the visible canvas
+    const cr = cv.getBoundingClientRect(), cl = cr.left - sr.left, crr = cr.right - sr.left;
+    if (box.l < cl) { box.w -= cl - box.l; box.l = cl; }
+    if (box.l + box.w > crr) box.w = Math.max(40, crr - box.l);
+  }
+  const sx = stage.scrollLeft, sy = stage.scrollTop; // stage scrolls (overflow hidden): positions are in content coords
   const spot = document.createElement('div'); spot.className = 'spot';
-  Object.assign(spot.style, { position: 'absolute', left: box.l + 'px', top: box.t + 'px', width: box.w + 'px', height: box.h + 'px', borderRadius: '10px', boxShadow: '0 0 0 4000px rgba(10,20,12,.55)', zIndex: 20, pointerEvents: 'none' });
+  Object.assign(spot.style, { position: 'absolute', left: box.l + sx + 'px', top: box.t + sy + 'px', width: box.w + 'px', height: box.h + 'px', borderRadius: '10px', boxShadow: '0 0 0 4000px rgba(10,20,12,.55)', zIndex: 20, pointerEvents: 'none' });
   const ring = document.createElement('div'); ring.className = 'ring';
-  Object.assign(ring.style, { left: box.l + 'px', top: box.t + 'px', width: box.w + 'px', height: box.h + 'px' });
+  Object.assign(ring.style, { left: box.l + sx + 'px', top: box.t + sy + 'px', width: box.w + 'px', height: box.h + 'px' });
   stage.append(spot, ring);
   const cw = coach.offsetWidth, ch = coach.offsetHeight, W = stage.clientWidth, H = stage.clientHeight;
   let left = box.l + box.w / 2 > W / 2 ? box.l - cw - 24 : box.l + box.w + 24;
   if (left < 10 || left + cw > W - 10) left = Math.min(Math.max(10, box.l), W - cw - 10);
   let top = Math.min(Math.max(10, box.t - 30), H - ch - 10);
   if (left + cw > box.l && left < box.l + box.w && top < box.t + box.h && top + ch > box.t) top = box.t + box.h + 16 > H - ch ? Math.max(10, box.t - ch - 16) : box.t + box.h + 16;
-  Object.assign(coach.style, { left: left + 'px', top: Math.max(10, top) + 'px' });
+  Object.assign(coach.style, { left: left + sx + 'px', top: Math.max(10, top) + sy + 'px' });
 }
 
 /* ---------- Compact dock ---------- */
@@ -400,6 +412,7 @@ function pageOffice() {
     <li><b>Build it:</b> <a href="#/wizard" data-recipe-link="groupsync">Outlook Group Sync recipe</a>: Master Roster → compare to group members → report, add gains, safely remove losses.</li>
     <li>Get the group owner role on your section's Team. The Team <i>is</i> a Microsoft 365 group.</li></ul>`)}
   ${card(['OneNote', 'PowerPoint', 'Word'], '3 · Training meeting slides from OneNote + FRAGORDs', `<ul>
+    <li><b>Calendar:</b> <a href="#/wizard" data-recipe-link="calsync">Training Calendar Sync recipe</a> turns the master training workbook into Outlook meetings that update and cancel on everyone's calendar.</li>
     <li>No standard connector edits PowerPoint files. The free path is <b>one source of truth</b>: a “Training Events” SharePoint list (built from the FRAGORD + schedule table your GenAI produces).</li>
     <li>From that list: a <b>Create HTML table</b> flow emails or OneNote-pages the next 6 weeks. For slides, Excel for the web “Copy as picture” into the deck, or embed the list view in the meeting's Teams tab.</li>
     <li>Keep the GenAI output in a <b>fixed CSV format</b> (Event, Start, End, Location, OIC, Uniform, Audience, Source para, Status) so it pastes straight into the Excel table.</li>

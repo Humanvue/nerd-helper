@@ -138,7 +138,7 @@ export function renderDesigner(recipe, inputs, opts = {}) {
     <div class="pa-cmd"><span>←</span><span class="name">${esc(opts.flowName || recipe.name + ' – Master')}</span>
       <span class="sp">${opts.guided ? '' : `<button class="depbtn ${opts.depsOn ? 'on' : ''}" data-act="deps">Show dependencies <span class="sw"></span></button>`}
       <span data-cmd="checker">Flow checker</span><span data-cmd="test">Test</span><span>Code view</span><span class="save" data-cmd="save">Save</span></span></div>
-    <div class="pa-body"><div class="canvas">${canvas}</div>${pane}</div></div>`;
+    <div class="pa-body"><div class="canvas"><div class="cv-in">${canvas}</div></div>${pane}</div></div>`;
 }
 
 // Legend: every field you change, numbered to match badges
