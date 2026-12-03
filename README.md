@@ -46,7 +46,7 @@ the network, that's a local policy. Don't try to work around it.
 |---|---|
 | `index.html`, `css/app.css` | Shell and styles |
 | `js/app.js` | Pages, router, state (saved in your browser's localStorage) |
-| `js/recipes.js` | Recipes: Roster Merge, Tasking Tracker, Outlook Group Sync, Training Calendar Sync, Monthly Personnel Page, Monthly Training Plan Page, Living Line & Block |
+| `js/recipes.js` | Recipes: Roster Merge, Tasking Tracker, Suspense Reminders, Outlook Group Sync, Training Calendar Sync, Monthly Personnel Page, Monthly Training Plan Page, Living Line & Block |
 | `js/catalog.js` | Connector/action catalog, DoD availability, Microsoft Learn links |
 | `js/designer.js` | Fake Power Automate designer, callouts, dependency arrows |
 | `js/builder.js` | Sentence builder and plain-English matcher |

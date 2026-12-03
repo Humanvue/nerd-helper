@@ -926,6 +926,154 @@ function oneNoteMonthlyRecipe() {
 }
 
 /* ------------------------------------------------------------------ */
+/* Suspense reminders: Taskings list → per-person digest + leader watch */
+/* ------------------------------------------------------------------ */
+function suspenseRecipe() {
+  const P = "items('For_each_person')";
+  const today = "formatDateTime(convertFromUtc(utcNow(), '{{tz}}'), 'yyyy-MM-dd')";
+  const odata = "Suspense le '@{addDays(utcNow(), {{window}})}' and LastSeen ge '@{addDays(utcNow(), -{{staleDays}})}'";
+  const openC = "@not(contains(concat(',', replace(toLower('{{done}}'), ' ', ''), ','), concat(',', toLower(trim(coalesce(item()?['Status'], ''))), ',')))";
+  const days = "div(sub(ticks(convertFromUtc(item()?['Suspense'], '{{tz}}', 'yyyy-MM-dd')), ticks(outputs('Today'))), 864000000000)";
+  const email = "toLower(trim(coalesce(item()?['AssignedTo']{{pocType}}, '')))";
+  const map = `Task = item()?['Title'] · Section = item()?['Section'] · Email = ${email} · Due = convertFromUtc(item()?['Suspense'], '{{tz}}', 'ddd dd MMM') · Days = ${days} · Status = item()?['Status'] · Link = item()?['DocLink']`;
+  const theirsC = `@equals(item()?['Email'], ${P})`;
+  const hitsC = "@or(less(item()?['Days'], 0), contains(createArray({{days}}), item()?['Days']))";
+  const remind = `and(not(empty(${P})), greater(length(body('Hits_today')), 0))`;
+  const when = "if(less(item()?['Days'], 0), concat(string(mul(item()?['Days'], -1)), ' days OVERDUE'), if(equals(item()?['Days'], 0), 'TODAY', concat('in ', string(item()?['Days']), ' days')))";
+  const cols = `Due = item()?['Due'] · When = ${when} · Tasking = item()?['Task'] · Section = item()?['Section'] · Status = item()?['Status'] · Link = item()?['Link']`;
+  const to = `if(equals('{{test}}', 'Yes'), '{{me}}', ${P})`;
+  const imp = "if(contains(string(body('Hits_today')), '\"Days\":-'), 'High', 'Normal')";
+  const watchC = "@lessOrEquals(item()?['Days'], {{leadDays}})";
+  const SITE = { id: 'site', label: 'Site Address', req: true, kind: 'user', v: '{{site}}' };
+
+  const inputs = [
+    { id: 'site', label: 'SharePoint / Teams site URL', req: true, ph: 'https://<tenant>.sharepoint-mil.us/sites/YourTeam' },
+    { id: 'taskList', label: 'Taskings list name', def: 'Taskings', help: 'The combined list from the Tasking Tracker recipe.' },
+    { id: 'pocType', label: 'AssignedTo column type', def: '', type: 'select', options: [['', 'Single line of text (emails typed in)'], ["?['Email']", 'Person column']], help: 'List settings → click AssignedTo to see its type.' },
+    { id: 'done', label: 'Status values that mean finished', def: 'complete,completed,done,closed', help: 'Comma-separated. Anything else, including blank, counts as open.' },
+    { id: 'days', label: 'Remind POCs this many days before suspense', def: '7,3,1,0', help: 'Plus every weekday once overdue. 0 = due today.' },
+    { id: 'window', label: 'Look-ahead window (days)', def: '14', help: 'At least your biggest reminder number.' },
+    { id: 'leadDays', label: 'Leader watch list: overdue + due within (days)', def: '1' },
+    { id: 'me', label: 'Your email (leader watch list + test mode)', req: true, ph: 'first.m.last.mil@army.mil' },
+    { id: 'cc', label: 'Also send the watch list to (optional, ; between)', ph: 'xo@army.mil; 1sg@army.mil' },
+    { id: 'test', label: 'Test mode (all POC emails come to you)', def: 'Yes', type: 'select', options: [['Yes', 'Yes: send everything to me'], ['No', 'No: email the POCs']], help: 'Run a week in test mode before switching to No.' },
+    { id: 'staleDays', label: 'Skip taskings gone from every tracker for (days)', def: '3' },
+    { id: 'hour', label: 'Send at (hour, 0–23, weekdays)', def: '7' },
+    { id: 'tz', label: 'Time zone', def: 'Eastern Standard Time', type: 'select',
+      options: [['Eastern Standard Time', 'Eastern'], ['Central Standard Time', 'Central'], ['Mountain Standard Time', 'Mountain'], ['US Mountain Standard Time', 'Arizona'], ['Pacific Standard Time', 'Pacific'], ['Alaskan Standard Time', 'Alaska'], ['Hawaiian Standard Time', 'Hawaii'], ['W. Europe Standard Time', 'Germany / Italy'], ['Korea Standard Time', 'Korea'], ['Tokyo Standard Time', 'Japan']] },
+  ];
+
+  const nodes = [
+    { id: 'trg', title: 'Recurrence', ic: 'rec', g: '⏱', conn: 'Schedule', doc: 'schedule', search: 'Recurrence',
+      fields: [{ id: 'int', label: 'Interval', req: true, kind: 'auto', v: '1' }, { id: 'freq', label: 'Frequency', req: true, kind: 'auto', v: 'Week' },
+        { id: 'tz', label: 'Time zone', kind: 'user', v: '{{tz}}' },
+        { id: 'wd', label: 'On these days', kind: 'auto', v: 'Monday, Tuesday, Wednesday, Thursday, Friday' }, { id: 'hours', label: 'At these hours', kind: 'user', v: '{{hour}}' }] },
+    { id: 'td', title: 'Today', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'expr', search: 'Compose',
+      fields: [{ id: 'in', label: 'Inputs', req: true, kind: 'auto', v: today, expr: true, why: 'Today’s date where you are, not in UTC.' }] },
+    { id: 'get', title: 'Get taskings due soon', rename: true, ic: 'sp', g: 'S', conn: 'SharePoint', doc: 'getItems', search: 'Get items',
+      fields: [SITE, { id: 'list', label: 'List Name', req: true, kind: 'user', v: '{{taskList}}' },
+        { id: 'filter', label: 'Filter Query', kind: 'auto', v: odata, why: 'Due within the window (overdue included) and still on a section tracker.' },
+        { id: 'order', label: 'Order By', kind: 'auto', v: 'Suspense asc' }, { id: 'top', label: 'Top Count', kind: 'auto', v: '5000' }] },
+    { id: 'open', title: 'Open only', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'dataOps', search: 'Filter array',
+      fields: [{ id: 'from', label: 'From', req: true, kind: 'auto', v: "outputs('Get_taskings_due_soon')?['body/value']", expr: true },
+        { id: 'cond', label: 'Condition (Edit in advanced mode)', req: true, kind: 'auto', v: openC, expr: true, why: 'Drops anything whose Status is on your “finished” list.' }] },
+    { id: 'due', title: 'Due list', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'dataOps', search: 'Select',
+      fields: [{ id: 'from', label: 'From', req: true, kind: 'auto', v: "body('Open_only')", expr: true },
+        { id: 'map', label: 'Map (key / value)', req: true, kind: 'auto', v: map, why: 'Days = whole days until suspense (negative = overdue).' }] },
+    { id: 'em', title: 'Emails', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'dataOps', search: 'Select',
+      fields: [{ id: 'from', label: 'From', req: true, kind: 'auto', v: "body('Due_list')", expr: true }, { id: 'map', label: 'Map (switch to text mode)', req: true, kind: 'auto', v: "item()?['Email']", expr: true }] },
+    { id: 'ppl', title: 'People', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'expr', search: 'Compose',
+      fields: [{ id: 'in', label: 'Inputs', req: true, kind: 'auto', v: "union(body('Emails'), body('Emails'))", expr: true, why: 'union() with itself = each email once.' }] },
+    { id: 'loop', title: 'For each person', rename: true, type: 'loop', ic: 'ctl', g: '↻', conn: 'Control', doc: 'applyEach', search: 'For each',
+      fields: [{ id: 'from', label: 'Select an output from previous steps', req: true, kind: 'auto', v: "outputs('People')", expr: true }],
+      children: [
+        { id: 'th', title: 'Their taskings', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'dataOps', search: 'Filter array',
+          fields: [{ id: 'from', label: 'From', req: true, kind: 'auto', v: "body('Due_list')", expr: true }, { id: 'cond', label: 'Condition (Edit in advanced mode)', req: true, kind: 'auto', v: theirsC, expr: true }] },
+        { id: 'hit', title: 'Hits today', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'dataOps', search: 'Filter array',
+          fields: [{ id: 'from', label: 'From', req: true, kind: 'auto', v: "body('Their_taskings')", expr: true },
+            { id: 'cond', label: 'Condition (Edit in advanced mode)', req: true, kind: 'auto', v: hitsC, expr: true, why: 'Overdue, or exactly {{days}} days out. Other days stay quiet.' }] },
+        { id: 'c', title: 'Remind?', rename: true, type: 'cond', ic: 'ctl', g: '◇', conn: 'Control', doc: 'condition', search: 'Condition',
+          fields: [{ id: 'left', label: 'Choose a value', req: true, kind: 'auto', v: remind, expr: true, why: 'Has an email and something hit today.' },
+            { id: 'op', label: 'Operator', req: true, kind: 'auto', v: 'is equal to' }, { id: 'right', label: 'Choose a value', req: true, kind: 'auto', v: 'true', expr: true }],
+          yes: [
+            { id: 'tbl', title: 'Their table', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'dataOps', search: 'Create HTML table',
+              fields: [{ id: 'from', label: 'From', req: true, kind: 'auto', v: "body('Their_taskings')", expr: true, why: 'All their open taskings in the window, not just today’s hits: one digest.' },
+                { id: 'cols', label: 'Columns: Custom', kind: 'auto', v: cols }] },
+            { id: 'mail', title: 'Send an email (V2)', ic: 'ol', g: 'O', conn: 'Office 365 Outlook', doc: 'outlook', search: 'Send an email (V2)',
+              fields: [{ id: 'to', label: 'To', req: true, kind: 'auto', v: to, expr: true, why: 'Test mode sends it to you instead.' },
+                { id: 'subj', label: 'Subject', req: true, kind: 'auto', v: "Suspense reminder: @{length(body('Their_taskings'))} open tasking(s)" },
+                { id: 'body', label: 'Body', kind: 'auto', v: "@{if(equals('{{test}}', 'Yes'), concat('<p><b>TEST MODE</b>, would go to ', " + P + ", '</p>'), '')}<p>Your open taskings from the {{taskList}} tracker:</p>@{replace(body('Their_table'), '<table>', '<table border=\"1\">')}<p>Done? Set Status to Complete on your section tracker and the reminders stop.</p>" },
+                { id: 'imp', label: 'Importance', kind: 'auto', v: imp, expr: true, why: 'High when anything is overdue.' }] },
+          ], no: [] },
+      ] },
+    { id: 'w', title: 'Watch list', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'dataOps', search: 'Filter array',
+      fields: [{ id: 'from', label: 'From', req: true, kind: 'auto', v: "body('Due_list')", expr: true }, { id: 'cond', label: 'Condition (Edit in advanced mode)', req: true, kind: 'auto', v: watchC, expr: true, why: 'Overdue or due within {{leadDays}} day(s), unassigned ones included.' }] },
+    { id: 'wc', title: 'Anything to watch?', rename: true, type: 'cond', ic: 'ctl', g: '◇', conn: 'Control', doc: 'condition', search: 'Condition',
+      fields: [{ id: 'left', label: 'Choose a value', req: true, kind: 'auto', v: "length(body('Watch_list'))", expr: true }, { id: 'op', label: 'Operator', req: true, kind: 'auto', v: 'is greater than' }, { id: 'right', label: 'Choose a value', req: true, kind: 'auto', v: '0' }],
+      yes: [
+        { id: 'wt', title: 'Watch table', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'dataOps', search: 'Create HTML table',
+          fields: [{ id: 'from', label: 'From', req: true, kind: 'auto', v: "body('Watch_list')", expr: true }, { id: 'cols', label: 'Columns: Custom', kind: 'auto', v: cols.replace(' · Status', " · POC = if(empty(item()?['Email']), 'UNASSIGNED', item()?['Email']) · Status") }] },
+        { id: 'wm', title: 'Send an email (V2)', ic: 'ol', g: 'O', conn: 'Office 365 Outlook', doc: 'outlook', search: 'Send an email (V2)',
+          fields: [{ id: 'to', label: 'To', req: true, kind: 'user', v: '{{me}}' }, { id: 'cc', label: 'CC', kind: 'user', v: '{{cc}}' },
+            { id: 'subj', label: 'Subject', req: true, kind: 'auto', v: "Suspense watch: @{length(body('Watch_list'))} overdue or due within {{leadDays}} day(s)" },
+            { id: 'body', label: 'Body', kind: 'auto', v: "@{replace(body('Watch_table'), '<table>', '<table border=\"1\">')}" }] },
+      ], no: [] },
+  ];
+  numberNodes(nodes);
+
+  const deps = [['in:taskList', 'f:get.list', 'taskings'], ['n:get', 'f:open.from', ''], ['n:td', 'f:due.map', 'days left'], ['n:open', 'f:due.from', ''],
+    ['n:due', 'f:em.from', ''], ['n:ppl', 'f:loop.from', 'each POC'], ['n:due', 'f:th.from', ''], ['n:th', 'f:hit.from', ''], ['n:hit', 'f:c.left', 'anything today?'], ['n:due', 'f:w.from', 'leader view']];
+
+  const chapters = ['Check the tracker', 'Create the flow', 'Find what’s due', 'Who gets an email', 'Remind each POC', 'Leader watch list', 'Test & go live'];
+  const s = []; const add = o => s.push(o);
+  const ALL = ['trg', 'td', 'get', 'open', 'due', 'em', 'ppl', 'loop', 'th', 'hit', 'c', 'tbl', 'mail', 'w', 'wc', 'wt', 'wm'];
+  const upTo = id => ALL.slice(0, ALL.indexOf(id) + 1);
+
+  add({ ch: 0, screen: 'sp', sp: 'cols', spCols: ['Title', 'Section', 'AssignedTo', 'Suspense', 'Status', 'DocLink', 'LastSeen'],
+    spTypes: ['Tasking name', 'Text', 'Email (text or Person)', 'Date and time', 'Single line of text', 'Link / text', 'Date (Tasking Tracker)'], target: '.sp-cols', title: 'Check the “{{taskList}}” list',
+    text: 'Reminders read the combined list the Tasking Tracker flow keeps current. Nothing new to build.',
+    do: ['Open [[v:{{taskList}}]] → check **AssignedTo** has emails, **Suspense** is a date', 'Note the AssignedTo column type (text or Person) and set it on the Inputs tab', 'Status should be plain text. A Choice column works if you change [[v:Status]] to [[v:Status/Value]] in the expressions'],
+    why: 'Blank AssignedTo means nobody gets reminded. Those land on your watch list as UNASSIGNED.' });
+
+  add({ ch: 1, screen: 'pa-home', target: '[data-home="create"]', title: 'Open Power Automate (DoD)', do: ['Go to [[v:https://make.powerautomate.appsplatform.us]] → **+ Create**'], doc: 'usgov' });
+  add({ ch: 1, screen: 'pa-home', home: 'tiles', target: '[data-tile="scheduled"]', title: 'Pick “Scheduled cloud flow”', do: ['Click **Scheduled cloud flow**'] });
+  add({ ch: 1, screen: 'dlg', repeat: '1 · Week', target: '[data-dlg="form"]', title: 'Name it, run weekdays', do: ['Flow name: [[v:Suspense Reminders]]', 'Repeat every [[v:1]] [[v:Week]] → **On these days**: Mon–Fri → **Create**', 'Recurrence → Time zone [[v:{{tz}}]] · At these hours [[v:{{hour}}]]'] });
+
+  add({ ch: 2, screen: 'designer', show: upTo('get'), sel: 'get', panel: 'params', target: '[data-field="get.filter"]', title: 'Read taskings due soon',
+    do: [`**Compose** → rename [[v:Today]] → fx [[v:${today}]]`, '**Get items** → rename [[v:Get taskings due soon]] → list [[v:{{taskList}}]]', `Filter Query: [[v:${odata}]]`, 'Order By [[v:Suspense asc]] · Top Count [[v:5000]]'] });
+  add({ ch: 2, screen: 'designer', show: upTo('open'), sel: 'open', panel: 'params', target: '[data-field="open.cond"]', title: 'Drop finished ones',
+    do: ['**Filter array** → rename [[v:Open only]] → From [[v:' + "outputs('Get_taskings_due_soon')?['body/value']" + ']]', `Advanced mode: [[v:${openC}]]`] });
+  add({ ch: 2, screen: 'designer', show: upTo('due'), sel: 'due', panel: 'params', target: '[data-field="due.map"]', title: 'Days left for each',
+    do: ['**Select** → rename [[v:Due list]] → From [[v:' + "body('Open_only')" + ']]', 'Add keys **Task, Section, Email, Due, Days, Status, Link** with the values on the Preview tab', `Days: [[v:${days}]]`] });
+
+  add({ ch: 3, screen: 'designer', show: upTo('ppl'), sel: 'ppl', panel: 'params', target: '[data-field="ppl.in"]', title: 'One email per person',
+    do: ['**Select** → rename [[v:Emails]] → From [[v:' + "body('Due_list')" + ']] → text mode [[v:' + "item()?['Email']" + ']]', '**Compose** → rename [[v:People]] → fx [[v:' + "union(body('Emails'), body('Emails'))" + ']]'],
+    why: 'Five taskings for one POC = one digest email, not five.' });
+
+  add({ ch: 4, screen: 'designer', show: upTo('hit'), sel: 'hit', panel: 'params', target: '[data-field="hit.cond"]', title: 'Loop the POCs',
+    do: ['**For each** → rename [[v:For each person]] → [[v:' + "outputs('People')" + ']]', 'Inside: **Filter array** [[v:Their taskings]] → From Due list → [[v:' + theirsC + ']]', `**Filter array** [[v:Hits today]] → From [[v:body('Their_taskings')]] → [[v:${hitsC}]]`] });
+  add({ ch: 4, screen: 'designer', show: upTo('tbl'), sel: 'tbl', panel: 'params', target: '[data-node="tbl"]', title: 'Only when something is due',
+    do: [`**Condition** → rename [[v:Remind?]] → fx [[v:${remind}]] is equal to [[v:true]]`, 'True: **Create HTML table** → rename [[v:Their table]] → From [[v:' + "body('Their_taskings')" + ']] → Custom columns from the Preview tab'] });
+  add({ ch: 4, screen: 'designer', show: upTo('mail'), sel: 'mail', panel: 'params', target: '[data-node="mail"]', title: 'Send the reminder',
+    do: [`**Send an email (V2)** → To fx [[v:${to}]]`, "Subject: [[v:Suspense reminder: @{length(body('Their_taskings'))} open tasking(s)]]", '**Show all** → Importance → **Enter custom value** → fx [[v:' + imp + ']]', 'Body: paste from the Preview tab (code view </> in the body box)'],
+    why: 'Test mode = Yes until you trust it. Every email comes to you, marked with who it would have gone to.' });
+
+  add({ ch: 5, screen: 'designer', show: ['all'], sel: 'w', panel: 'params', target: '[data-field="w.cond"]', title: 'Your watch list',
+    do: ['**Outside** the loop: **Filter array** → rename [[v:Watch list]] → From Due list', `Advanced mode: [[v:${watchC}]]`, '**Condition** [[v:Anything to watch?]] → True: **Create HTML table** [[v:Watch table]] + **Send an email (V2)** to [[v:{{me}}]] (CC [[v:{{cc}}]])'],
+    why: 'Leaders see overdue and next-day items daily, including ones with no POC.' });
+
+  add({ ch: 6, screen: 'designer', show: ['all'], target: '[data-cmd="test"]', title: 'Test it',
+    do: ['**Save → Flow checker → Test → Run flow**', 'Check your inbox: one TEST MODE email per POC with a hit today + the watch list'], alt: 'Errors? Paste them into **Error Help**.' });
+  add({ ch: 6, screen: 'run', target: '.runs tr.ok', title: 'Go live',
+    do: ['Let it run a week in test mode. Check the days and names are right', 'Then change **Test mode** to No: To field becomes the POC', 'Tell the sections: “Mark Complete on your tracker and the reminders stop.”'],
+    check: 'POCs get a digest 7, 3, 1 and 0 days out and every weekday once overdue. 🎉' });
+
+  return { id: 'suspense', name: 'Suspense Reminders', icon: '⏰', flowName: 'Suspense Reminders',
+    summary: 'Every weekday morning: each POC gets one digest of their open taskings when one is 7/3/1/0 days out or overdue, and you get a watch list of overdue and next-day items. Reads the Tasking Tracker list.',
+    inputs, nodes, deps, chapters, steps: s };
+}
+
+/* ------------------------------------------------------------------ */
 /* Monthly training-plan page: workbook table → OneNote page            */
 /* ------------------------------------------------------------------ */
 function trainingPlanRecipe() {
@@ -1284,6 +1432,7 @@ export const RECIPES = [
         check: 'The section opens Teams and sees the live tracker.' },
     ],
   }),
+  suspenseRecipe(),
   groupSyncRecipe(),
   calSyncRecipe(),
   oneNoteMonthlyRecipe(),

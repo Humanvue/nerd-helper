@@ -407,6 +407,7 @@ function pageOffice() {
   <div class="grid2">
   ${card(['Excel', 'SharePoint', 'Teams'], '1 · Compile taskings from many Excel files + drill down', `<ul>
     <li><b>Build it:</b> <a href="#/wizard" data-recipe-link="tasking">Tasking Tracker recipe</a> merges every section's tracker into one list.</li>
+    <li><b>Reminders:</b> <a href="#/wizard" data-recipe-link="suspense">Suspense Reminders recipe</a> emails each POC one digest 7/3/1/0 days out and daily once overdue, plus a watch list for you.</li>
     <li><b>Drill down by section:</b> a SharePoint view grouped by Section.</li>
     <li><b>Drill down by person:</b> a view filtered AssignedTo = [Me]. Everyone sees only their own taskings.</li>
     <li><b>Supporting documents:</b> keep a DocLink column. Store the OPORD/FRAGORD/MOI in a library with metadata (Type, Date, Unit, Suspense).</li>
