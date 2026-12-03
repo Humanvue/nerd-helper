@@ -1,0 +1,518 @@
+// Kurt's super cool nerd helper: app shell, router, pages.
+import { DOCS, PORTAL, CATALOG, AVAIL, GLOSSARY } from './catalog.js';
+import { RECIPES, getRecipe, columnMap } from './recipes.js';
+import { ERRORS, matchErrors } from './errors.js';
+import { esc, fmt, resolve, renderDesigner, renderLegend, drawDeps, docLink, allNodes } from './designer.js';
+import { emptySentence, renderSentence, matchPlain, sentenceMissing, sentenceToRecipe } from './builder.js';
+
+/* ---------------- state ---------------- */
+const KEY = 'nerd-helper-v1';
+const defaults = { recipeId: null, data: {}, wzStep: 0, view: 'preview', deps: false, gstep: 0, sel: null, tab: 'params', aiMode: 'A', newTab: 'recipe', sentence: emptySentence(), plain: '' };
+let S = Object.assign({}, defaults, JSON.parse(localStorage.getItem(KEY) || '{}'));
+const save = () => localStorage.setItem(KEY, JSON.stringify(S));
+const $ = (sel, root = document) => root.querySelector(sel);
+const app = () => $('#app');
+
+function toast(msg) {
+  const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg;
+  document.body.appendChild(t); setTimeout(() => t.remove(), 1800);
+}
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); toast('Copied ✓'); }
+  catch { const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); toast('Copied ✓'); }
+}
+
+/* ---------------- recipe + data helpers ---------------- */
+function currentRecipe() {
+  if (S.recipeId === 'custom') return sentenceToRecipe(S.sentence);
+  return getRecipe(S.recipeId);
+}
+function rdata(r) {
+  if (!S.data[r.id]) S.data[r.id] = { inputs: {}, sources: [] };
+  if (r.srcFields && !S.data[r.id].sources.length) S.data[r.id].sources.push({});
+  return S.data[r.id];
+}
+// Inputs merged with defaults; __auto marks values that came from defaults (sky blue)
+function effInputs(r) {
+  const d = rdata(r), out = {}, auto = new Set();
+  (r.inputs || []).forEach(i => {
+    const v = d.inputs[i.id];
+    if (v !== undefined && v !== '') out[i.id] = v;
+    else if (i.def !== undefined) { out[i.id] = i.def; auto.add(i.id); }
+  });
+  out.__auto = auto;
+  return out;
+}
+function inputClass(def, val) {
+  if (val !== undefined && val !== '') return (def.def !== undefined && val === def.def) ? 'st-auto' : 'st-user';
+  if (def.def !== undefined) return 'st-auto';
+  return def.req ? 'st-req' : '';
+}
+function missingCount(r) {
+  const d = rdata(r); let n = 0;
+  (r.inputs || []).forEach(i => { if (i.req && !(d.inputs[i.id] || '').trim()) n++; });
+  if (r.srcFields) d.sources.forEach(s => r.srcFields.forEach(f => { if (f.req && !(s[f.id] || '').trim()) n++; }));
+  return n;
+}
+
+/* ---------------- shell ---------------- */
+const NAV = [['wizard', 'Flow Wizard'], ['errors', 'Error Help'], ['office', 'Office Toolkit'], ['onenote', 'OneNote <span class="tag" style="background:#2c3d30;color:#9fb8a3;border-color:#2c3d30">v2</span>'], ['docs', 'Docs Library']];
+function shell(route) {
+  $('#nav').innerHTML = NAV.map(([id, t]) => `<a href="#/${id}" class="${route === id ? 'on' : ''}">${t}</a>`).join('');
+}
+
+function route() {
+  const r = (location.hash.replace('#/', '') || 'wizard').split('?')[0];
+  shell(r);
+  ({ wizard: pageWizard, errors: pageErrors, office: pageOffice, onenote: pageOneNote, docs: pageDocs }[r] || pageWizard)();
+  window.scrollTo(0, 0);
+}
+window.addEventListener('hashchange', route);
+
+/* ================= FLOW WIZARD ================= */
+function pageWizard() {
+  if (!S.recipeId) return pageNewFlow();
+  const r = currentRecipe();
+  if (!r) { S.recipeId = null; save(); return pageNewFlow(); }
+  const views = [['preview', 'Preview'], ['guided', 'Guided Build'], ['compact', 'Compact dock']];
+  const head = `<div class="wz-head no-print"><span style="font-size:20px">${r.icon}</span><span class="title">${esc(r.name)}</span>
+    <span class="muted small">${esc(r.summary)}</span><span style="margin-left:auto"></span>
+    <div class="seg">${views.map(([v, t]) => `<button data-view="${v}" class="${S.view === v ? 'on' : ''}">${t}</button>`).join('')}</div>
+    <button class="btn sm" data-act="change">↺ Change flow</button></div>`;
+  if (S.view === 'guided') return renderGuided(r, head);
+  if (S.view === 'compact') return renderCompact(r, head);
+  renderPreview(r, head);
+}
+
+/* ---------- New flow (recipes | sentence | plain English) ---------- */
+function pageNewFlow() {
+  const tabs = [['recipe', '① Pick a recipe'], ['sentence', '② Build a sentence'], ['plain', '③ Describe in plain English']];
+  let body = '';
+  if (S.newTab === 'recipe') {
+    body = `<div class="grid2">${RECIPES.map(r => `<button class="rc" data-recipe="${r.id}"><b>${r.icon} ${esc(r.name)}</b><span class="small muted">${esc(r.summary)}</span>
+      <span class="small" style="margin-top:6px;display:block">${r.steps.length} guided steps · ${r.chapters.length} chapters</span></button>`).join('')}</div>
+      <div class="note info">More recipes are coming (Suspense reminders, M365 group sync from roster, Weekly OneNote page). Until then, build them with <b>② Build a sentence</b>.</div>`;
+  } else if (S.newTab === 'sentence') {
+    const miss = sentenceMissing(S.sentence);
+    body = `<p class="small muted">Only <b>standard</b> connectors are offered. Premium choices are flagged with a free alternative. Red = still needed.</p>
+      <div id="sb">${renderSentence(S.sentence)}</div>
+      <div style="display:flex;gap:10px;margin-top:12px;align-items:center">
+        <button class="btn pri" data-act="genflow" ${miss.length ? 'disabled' : ''}>Generate flow preview →</button>
+        <span class="small muted">${miss.length ? 'Still needed: ' + miss.join(', ') : 'Ready.'}</span>
+        <button class="btn sm" data-act="resetsb" style="margin-left:auto">Clear</button></div>`;
+  } else {
+    body = `<div class="grid2"><div>
+      <textarea class="ta" id="plain" placeholder="Example: When someone drops an updated tasking tracker in the Taskings folder, tell the section in Teams about anything due in the next week, and keep a master list of all taskings.">${esc(S.plain)}</textarea>
+      <div style="display:flex;gap:8px;margin-top:10px;align-items:center">
+        <button class="btn pri" data-act="plain2blocks">Convert to blocks</button>
+        <div class="seg">${aiSeg()}</div></div>
+      <p class="small muted">${S.aiMode === 'A' ? 'Offline mode: a keyword matcher fills in what it recognizes.' : 'AI mode: sends ONLY this text to the AI. Do not include names, IDs, or CUI.'} Anything it can't work out stays <b style="color:#d92d2d">red</b> on the next screen. Nothing is built until you confirm.</p>
+      </div><div class="card small"><b>Tips for good results</b><ul>
+        <li>Say <b>when</b> it should run (every morning / when a file changes / when an email arrives).</li>
+        <li>Say <b>where the data lives</b> (Excel tracker, SharePoint list, Power BI).</li>
+        <li>Say <b>what should happen</b> (post in Teams, email, add to a list, create a Planner task).</li>
+        <li>Add a <b>rule</b> if needed (“only items due in the next 7 days”).</li></ul></div></div>`;
+  }
+  app().innerHTML = `<div class="page"><h1>New flow</h1><p class="lead">Pick how you want to describe it. All three end in the same place: a designer preview with every field called out, plus a step-by-step Guided Build.</p>
+    <div class="seg" style="margin-bottom:16px">${tabs.map(([t, l]) => `<button data-newtab="${t}" class="${S.newTab === t ? 'on' : ''}">${l}</button>`).join('')}</div>${body}</div>`;
+}
+const aiSeg = () => `<button data-ai="A" class="${S.aiMode === 'A' ? 'on' : ''}">A · Offline</button><button data-ai="B" class="${S.aiMode === 'B' ? 'on' : ''}">B · AI</button>`;
+
+/* ---------- Preview (wizard form + designer + legend) ---------- */
+function wizardSteps(r) { return r.srcFields ? ['Basics', 'Sources', 'Review & export'] : ['Your values', 'Review & export']; }
+
+function renderPreview(r, head) {
+  const steps = wizardSteps(r);
+  if (S.wzStep >= steps.length) S.wzStep = 0;
+  const miss = missingCount(r);
+  app().innerHTML = `${head}<div id="host" style="position:relative">
+    <div class="wz"><aside class="wz-side">
+      <ol class="steps">${steps.map((t, i) => `<li data-wz="${i}" class="${i < S.wzStep ? 'done' : i === S.wzStep ? 'cur' : ''}"><span class="n">${i < S.wzStep ? '✓' : i + 1}</span>${t}</li>`).join('')}</ol>
+      <div id="wzform">${renderWizardForm(r, steps[S.wzStep])}</div>
+      <div class="key"><div><i style="background:var(--r-bg);border-color:var(--r-bd)"></i>Required, still empty</div><div><i style="background:var(--g-bg);border-color:var(--g-bd)"></i>You filled it in ✓</div>
+        <div><i style="background:var(--s-bg);border-color:var(--s-bd)"></i>Tool filled this</div><div><i style="background:var(--badge);border-color:#000;border-radius:50%"></i>Field you change in Power Automate</div></div>
+      <p class="small muted" id="misscount">${miss ? `🔴 ${miss} required value${miss > 1 ? 's' : ''} still empty` : '✅ All required values filled'}</p>
+    </aside><div id="designer"></div></div>
+    <div class="legend"><h3>Field callouts: everything you change in Power Automate
+      <span class="acts"><button class="btn sm" data-act="sheet">⬇ Download build sheet</button><button class="btn sm" data-act="print">🖨 Print</button></span></h3><div id="legend"></div></div></div>`;
+  refreshPreview(r);
+}
+
+function refreshPreview(r) {
+  const inp = effInputs(r);
+  const flowName = r.custom ? r.name : r.name + ' – Master';
+  $('#designer').innerHTML = renderDesigner(r, inp, { show: ['all'], sel: S.sel, panel: S.tab, depsOn: S.deps, flowName });
+  $('#legend').innerHTML = renderLegend(r, inp);
+  const miss = missingCount(r);
+  const mc = $('#misscount'); if (mc) mc.innerHTML = miss ? `🔴 ${miss} required value${miss > 1 ? 's' : ''} still empty` : '✅ All required values filled';
+  if (S.deps && r.deps.length) requestAnimationFrame(() => drawDeps($('#host'), r.deps));
+  else $('#host')?.querySelectorAll('svg.deps').forEach(x => x.remove());
+}
+
+function inputHTML(def, val, attrs) {
+  const cls = inputClass(def, val);
+  const v = val ?? '';
+  if (def.type === 'select') {
+    const cur = v || def.def;
+    return `<select class="${cls}" ${attrs}>${def.options.map(([k, l]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+  }
+  return `<input class="${cls}" ${attrs} value="${esc(v)}" placeholder="${esc(def.def ?? def.ph ?? '')}">`;
+}
+
+function renderWizardForm(r, step) {
+  const d = rdata(r);
+  const next = `<div style="display:flex;gap:8px;margin-top:12px">${S.wzStep ? '<button class="btn" data-wznav="-1">Back</button>' : ''}${S.wzStep < wizardSteps(r).length - 1 ? '<button class="btn pri" data-wznav="1">Next →</button>' : ''}</div>`;
+  if (step === 'Basics' || step === 'Your values') {
+    return `<div class="card">${(r.inputs || []).map(i => `<div class="fld"><label>${esc(i.label)}${i.req ? ' <span class="rq">*</span>' : ''}</label>
+      ${inputHTML(i, d.inputs[i.id], `data-inp="${i.id}" data-in="${i.id}"`)}${i.help ? `<div class="help">${esc(i.help)}</div>` : ''}</div>`).join('') || '<p class="small muted">Nothing to fill in. Everything is set on the cards.</p>'}${next}</div>`;
+  }
+  if (step === 'Sources') {
+    return `${d.sources.map((s, si) => `<div class="src"><h4>Source ${si + 1}${s.name ? ' · ' + esc(s.name) : ''}${d.sources.length > 1 ? `<button class="x" data-rmsrc="${si}">✕ remove</button>` : ''}</h4>
+      ${r.srcFields.map(f => {
+        const warn = f.warn && f.warn[s[f.id] || f.def];
+        return `<div class="fld"><label>${esc(f.label)}${f.req ? ' <span class="rq">*</span>' : ''}</label>${inputHTML(f, s[f.id], `data-src="${si}" data-sf="${f.id}"`)}
+        ${f.help ? `<div class="help">${esc(f.help)}</div>` : ''}${warn ? `<div class="note bad">${esc(warn)}</div>` : ''}</div>`;
+      }).join('')}</div>`).join('')}
+      <button class="btn" data-act="addsrc">+ Add another file</button>${next}`;
+  }
+  // Review & export
+  const miss = missingCount(r);
+  let h = `<div class="card">${miss ? `<div class="note bad">🔴 ${miss} required value(s) still empty. Red fields on the earlier steps.</div>` : '<div class="note info">✅ Everything required is filled in.</div>'}`;
+  if (r.srcFields) {
+    h += `<p class="small"><b>1.</b> Rows for your <b>${esc(effInputs(r).srcList)}</b> list (paste in grid view):</p>
+      <button class="btn sm pri" data-act="copyrows">📋 Copy rows for grid view</button>
+      <p class="small" style="margin-top:12px"><b>2.</b> Columns for <b>${esc(effInputs(r).masterList)}</b>:</p>
+      <div class="small mono" style="background:#f6f8f6;padding:6px;border-radius:6px">${esc(r.masterDef.cols.join(', '))}</div>
+      <p class="small" style="margin-top:12px"><b>3.</b> Then follow the <b>Guided Build</b> (top right) or the callout table below.</p>`;
+  } else h += `<p class="small">Follow the <b>Guided Build</b> or the callout table below.</p>`;
+  h += `<button class="btn sm" data-act="sheet" style="margin-top:8px">⬇ Download build sheet</button>${next}</div>`;
+  return h;
+}
+
+function sourcesTSV(r) {
+  const inp = effInputs(r), d = rdata(r);
+  return d.sources.map(s => [s.name || '', inp.site || '', s.lib || 'Documents', s.filePath || '', s.table || '', columnMap(s, r.keys)].join('\t')).join('\n');
+}
+
+function buildSheet(r) {
+  const inp = effInputs(r);
+  const L = [`${r.name}: BUILD SHEET`, `Generated by Kurt's super cool nerd helper · ${new Date().toLocaleString()}`, `Portal: ${PORTAL}`, ''];
+  if (r.srcFields) {
+    L.push(`SOURCES LIST: ${inp.srcList}`, 'Title | SiteURL | Library | FilePath | TableName | ColumnMap', sourcesTSV(r).replace(/\t/g, ' | '), '', `COMBINED LIST: ${inp.masterList}`, 'Columns: ' + r.masterDef.cols.join(', '), '');
+  }
+  L.push('CARDS AND FIELDS');
+  allNodes(r.nodes).forEach(n => {
+    L.push('', `[${n.badge}] ${n.title}  (${n.conn}${n.rename ? ', rename the card to exactly this' : ''})`);
+    (n.fields || []).forEach(f => L.push(`   ${f.label}: ${resolve(f.v, inp).text}`));
+    (n.settings || []).forEach(f => L.push(`   SETTINGS → ${f.label}: ${f.v}`));
+  });
+  L.push('', 'STEP BY STEP');
+  r.steps.forEach((s, i) => {
+    L.push('', `${i + 1}. ${resolve(s.title, inp).text}`);
+    (s.do || []).forEach(d => L.push('   - ' + d.replace(/\[\[v:(.+?)\]\]/g, (_, x) => resolve(x, inp).text).replace(/\[\[t:(.+?)\]\]/g, '$1').replace(/\*\*/g, '')));
+  });
+  return L.join('\n');
+}
+
+/* ---------- Guided Build ---------- */
+function renderGuided(r, head) {
+  const steps = r.steps, i = Math.min(S.gstep, steps.length - 1), st = steps[i];
+  const inp = effInputs(r);
+  const pct = Math.round((i / (steps.length - 1)) * 100);
+  const chDone = c => steps.filter(s => s.ch === c).every(s => steps.indexOf(s) < i);
+  const rail = r.chapters.map((c, ci) => {
+    const first = steps.findIndex(s => s.ch === ci);
+    return `<div class="ch ${chDone(ci) ? 'done' : st.ch === ci ? 'cur' : ''}" data-goto="${first}"><span class="n">${chDone(ci) ? '✓' : ci + 1}</span><div>${esc(c)}<small>${steps.filter(s => s.ch === ci).length} steps</small></div></div>`;
+  }).join('');
+  const nodesSoFar = allNodes(r.nodes).map(n => {
+    const firstShow = steps.findIndex(s => s.show && (s.show.includes(n.id) || s.show.includes('all')));
+    const cls = firstShow !== -1 && firstShow < i ? 'ok' : firstShow === i ? 'now' : '';
+    return `<div class="gn ${cls}">${cls === 'ok' ? '✓ ' : cls === 'now' ? '▶ ' : ''}${esc(n.title)}</div>`;
+  }).join('');
+  const minsLeft = Math.max(1, Math.round((steps.length - i) * 0.9));
+  app().innerHTML = `${head}
+    <div class="prog"><b>${esc(r.name)}</b><span class="muted">Chapter ${st.ch + 1} of ${r.chapters.length} · Step ${i + 1} of ${steps.length}</span>
+      <div class="bar"><i style="width:${pct}%"></i></div><span class="tag">⏱ ~${minsLeft} min left</span><span class="tag">🏅 ${r.chapters.filter((c, ci) => chDone(ci)).length} of ${r.chapters.length} chapters</span></div>
+    <div class="gb"><aside class="rail"><h4>Mission</h4>${rail}<div class="sofar">Your flow so far${nodesSoFar}</div></aside>
+      <div class="stage" id="stage">${renderScreen(r, st, inp)}${coachHTML(r, st, i, inp)}</div></div>`;
+  requestAnimationFrame(() => placeSpotlight(st));
+}
+
+function coachHTML(r, st, i, inp, compact = false) {
+  const labels = Object.fromEntries((r.inputs || []).map(x => [x.id, x.label]));
+  const F = s => fmt(s, inp, labels);
+  const dos = (st.do || []).map((d, k) => `<div class="do"><span class="bdg">${k + 1}</span><div>${F(d)}</div></div>`).join('');
+  const copies = (st.copies || []).map(([l, v]) => `<div class="small">${esc(l)}: <span class="type auto">${esc(v)}</span><button class="cpy" data-copy="${esc(v)}">📋</button></div>`).join('');
+  const terms = [...new Set([...(st.text || '').matchAll(/\[\[t:(.+?)\]\]/g), ...(st.do || []).join(' ').matchAll(/\[\[t:(.+?)\]\]/g)].map(m => m[1].toLowerCase()))];
+  const tip = terms.map(t => GLOSSARY[t] ? `<div class="tip">📖 <b>${esc(t[0].toUpperCase() + t.slice(1))}</b>: ${esc(GLOSSARY[t].d)} ${docLink(GLOSSARY[t].doc)}</div>` : '').join('');
+  const body = `${st.text ? `<div>${F(st.text)}</div>` : ''}${dos}${copies ? `<div style="margin-top:6px">${copies}</div>` : ''}${tip}
+    ${st.why ? `<div class="why">💡 <b>Why?</b> ${F(st.why)}</div>` : ''}${st.check ? `<div class="chk">✅ <b>Checkpoint:</b> ${F(st.check)}</div>` : ''}
+    ${st.alt ? `<details class="alt"><summary>▸ Something looks different?</summary><div style="margin-top:6px">${F(st.alt)}</div></details>` : ''}
+    ${st.doc ? `<div class="small" style="margin-top:8px">📘 ${docLink(st.doc)}</div>` : ''}`;
+  const last = i >= r.steps.length - 1;
+  const ft = `<button class="btn" data-gnav="-1" ${i ? '' : 'disabled'}>← Back</button><button class="btn pri" data-gnav="1">${last ? 'Finish 🎉' : 'I did it ✓ Next'}</button>`;
+  if (compact) return { body, ft };
+  return `<div class="coach" id="coach"><div class="hd">🎯 <b>${esc(resolve(st.title, inp).text)}</b><span class="st">Step ${i + 1} / ${r.steps.length}</span></div>
+    <div class="bd">${body}</div><div class="ft">${ft}<a class="btn warn" href="#/errors">Something looks different</a><span class="keys"><span class="kbd">←</span> <span class="kbd">→</span> to move</span></div></div>`;
+}
+
+function renderScreen(r, st, inp) {
+  const site = inp.site || 'your site';
+  if (st.screen === 'designer') return renderDesigner(r, inp, { show: st.show, sel: st.sel, panel: st.panel, search: st.search, pick: st.pick, pickConn: st.pickConn, guided: true, flowName: r.custom ? r.name : r.name + ' – Master' });
+  if (st.screen === 'sp') {
+    let body = '';
+    if (st.sp === 'newlist') body = `<div style="display:flex;gap:10px"><span class="btn pri" data-sp="new">+ New</span><span class="btn">Page</span><span class="btn">Site contents</span></div>
+      <div class="card" style="width:260px;margin-top:8px"><div>List</div><div class="muted small">Document library · Page · Space · App</div></div>`;
+    else if (st.sp === 'cols') body = `<b>${esc(resolve(st.title, inp).text)}</b><div class="sp-cols">${st.spCols.map(c => `<div class="sp-col"><b>${esc(c)}</b><span>${c === 'Title' ? 'exists already' : c === 'ColumnMap' ? 'Multiple lines of text' : /Seen|Suspense/.test(c) ? 'Date and time' : c === 'AssignedTo' ? 'Person (or text)' : 'Single line of text'}</span></div>`).join('')}<div class="sp-col" style="border-style:dashed">+ Add column</div></div>`;
+    else if (st.sp === 'grid') body = `<div style="display:flex;gap:10px"><span class="btn">+ New</span><span class="btn pri" data-sp="grid">Edit in grid view</span><span class="btn">Share</span></div><div class="card" style="margin-top:12px">Title · SiteURL · Library · FilePath · TableName · ColumnMap</div>`;
+    else body = `<div style="display:flex;gap:10px;align-items:center"><span class="btn">+ New</span><span class="btn">Edit in grid view</span><span class="btn pri" data-sp="view" style="margin-left:auto">All Items ▾ (views)</span></div><div class="card" style="margin-top:12px">Title · Section · AssignedTo · Suspense · Status · DocLink</div>`;
+    return `<div class="fake"><div class="topbar" style="background:#036c70">SharePoint · ${esc(site)}</div><div class="body">${body}</div></div>`;
+  }
+  if (st.screen === 'pa-home') {
+    const main = st.home === 'tiles'
+      ? `<b>Start from blank</b><div class="tiles"><div class="tile" data-tile="automated"><b>Automated cloud flow</b><span class="small muted">Triggered by an event</span></div><div class="tile" data-tile="instant"><b>Instant cloud flow</b><span class="small muted">Triggered manually</span></div><div class="tile" data-tile="scheduled"><b>Scheduled cloud flow</b><span class="small muted">You choose when</span></div></div>`
+      : `<b style="font-size:18px">Good morning</b><p class="muted">make.powerautomate.appsplatform.us</p>`;
+    return `<div class="fake"><div class="topbar" style="background:var(--pa)">▦ Power Automate</div><div class="pa-home"><div class="lnav"><div>Home</div><div class="${st.home ? 'on' : ''}" data-home="create">+ Create</div><div>Templates</div><div>My flows</div><div>Connectors</div></div><div class="body">${main}</div></div></div>`;
+  }
+  if (st.screen === 'dlg') {
+    return `<div class="fake"><div class="topbar" style="background:var(--pa)">▦ Power Automate</div><div class="body" style="background:rgba(0,0,0,.25)"><div class="dlg" data-dlg="form"><b style="font-size:16px">Build a cloud flow</b>
+      <div class="f"><label>Flow name</label><div class="v2">${esc(r.custom ? r.name : r.name + ' – Master')}</div></div><div class="f"><label>Starting / Repeat every</label><div class="v2">1 · Day</div></div>
+      <div style="text-align:right"><span class="btn">Skip</span> <span class="btn pri">Create</span></div></div></div></div>`;
+  }
+  return `<div class="fake"><div class="topbar" style="background:var(--pa)">▦ Power Automate · Run history</div><div class="body runs"><table><tr><th>Start</th><th>Duration</th><th>Status</th></tr>
+    <tr class="ok"><td>Just now</td><td>00:00:41</td><td style="color:#107c10;font-weight:600">✔ Succeeded</td></tr><tr><td>—</td><td></td><td></td></tr></table></div></div>`;
+}
+
+function placeSpotlight(st) {
+  const stage = $('#stage'); if (!stage) return;
+  stage.querySelectorAll('.ring,.spot').forEach(x => x.remove());
+  const coach = $('#coach');
+  const tgt = st.target && stage.querySelector(st.target);
+  const sr = stage.getBoundingClientRect();
+  if (!tgt) { coach.style.left = '50%'; coach.style.top = '40px'; coach.style.transform = 'translateX(-50%)'; return; }
+  tgt.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  const tr = tgt.getBoundingClientRect(), pad = 8;
+  const box = { l: tr.left - sr.left - pad, t: tr.top - sr.top - pad, w: tr.width + pad * 2, h: tr.height + pad * 2 };
+  const spot = document.createElement('div'); spot.className = 'spot';
+  Object.assign(spot.style, { position: 'absolute', left: box.l + 'px', top: box.t + 'px', width: box.w + 'px', height: box.h + 'px', borderRadius: '10px', boxShadow: '0 0 0 4000px rgba(10,20,12,.55)', zIndex: 20, pointerEvents: 'none' });
+  const ring = document.createElement('div'); ring.className = 'ring';
+  Object.assign(ring.style, { left: box.l + 'px', top: box.t + 'px', width: box.w + 'px', height: box.h + 'px' });
+  stage.append(spot, ring);
+  const cw = coach.offsetWidth, ch = coach.offsetHeight, W = stage.clientWidth, H = stage.clientHeight;
+  let left = box.l + box.w / 2 > W / 2 ? box.l - cw - 24 : box.l + box.w + 24;
+  if (left < 10 || left + cw > W - 10) left = Math.min(Math.max(10, box.l), W - cw - 10);
+  let top = Math.min(Math.max(10, box.t - 30), H - ch - 10);
+  if (left + cw > box.l && left < box.l + box.w && top < box.t + box.h && top + ch > box.t) top = box.t + box.h + 16 > H - ch ? Math.max(10, box.t - ch - 16) : box.t + box.h + 16;
+  Object.assign(coach.style, { left: left + 'px', top: Math.max(10, top) + 'px' });
+}
+
+/* ---------- Compact dock ---------- */
+function renderCompact(r, head) {
+  const i = Math.min(S.gstep, r.steps.length - 1), st = r.steps[i], inp = effInputs(r);
+  const { body, ft } = coachHTML(r, st, i, inp, true);
+  app().innerHTML = `${head}<div class="dock"><div class="top">🤓 Guided Build · ${esc(r.name)}<span style="margin-left:auto">${i + 1} / ${r.steps.length}</span></div>
+    <div class="pb"><i style="width:${Math.round((i / (r.steps.length - 1)) * 100)}%"></i></div>
+    <div class="c"><div class="small muted">Chapter ${st.ch + 1}: ${esc(r.chapters[st.ch])}</div><h3 style="margin:4px 0 8px">${esc(resolve(st.title, inp).text)}</h3>${body}
+    <p class="small muted" style="margin-top:14px">Tip: snap this window to one half of the screen (Win + ←) and Power Automate to the other (Win + →).</p></div>
+    <div class="ft">${ft}</div></div>`;
+}
+
+/* ================= ERROR HELP ================= */
+let redactRects = [], redactImg = null;
+function pageErrors() {
+  app().innerHTML = `<div class="page"><h1>Error Help</h1><p class="lead">Paste an error message (Mode A, works offline), or switch to Mode B to have AI read a <b>redacted</b> screenshot.</p>
+    <div class="seg" style="margin-bottom:14px">${aiSeg()}</div>
+    ${S.aiMode === 'A' ? `<div class="grid2"><div><textarea class="ta st-user" id="errtxt" placeholder="Paste the error text from the failed run here…"></textarea>
+      <p class="small muted">Tip: in a failed run, click the red ✖ card → copy the message from <b>Outputs / body / error</b>.</p></div><div id="errout"><div class="card small muted">Matches appear here as you type.</div>
+      <div class="card" style="margin-top:12px"><b>Browse all ${ERRORS.length} known problems</b><ul class="small">${ERRORS.map(e => `<li><a href="#" data-err="${e.id}">${esc(e.title)}</a></li>`).join('')}</ul></div></div></div>`
+    : `<div class="grid2"><div>
+      <div class="drop" id="drop"><div>📷 <b>Paste a screenshot</b> (Ctrl+V) or <label class="btn sm"><input type="file" accept="image/*" id="imgfile" hidden>choose a file</label><br><span class="small">Then drag boxes over anything sensitive.</span></div></div>
+      <div style="display:flex;gap:8px;margin:10px 0"><button class="btn sm" data-act="undo">↶ Undo box</button><button class="btn sm" data-act="clearimg">Clear</button></div>
+      <textarea class="ta" id="aiq" style="min-height:70px" placeholder="(optional) What were you trying to do? Do not include names, IDs, or CUI."></textarea>
+      <label class="small" style="display:block;margin-top:8px"><input type="checkbox" id="c1"> I blacked out all names, DoD IDs, emails, SharePoint URLs, and unit data.</label>
+      <label class="small" style="display:block"><input type="checkbox" id="c2"> This screenshot contains no CUI.</label>
+      <button class="btn pri" id="sendai" style="margin-top:10px" disabled>Send redacted image to AI</button>
+      <p class="small muted">Redaction is burned into the pixels in your browser before upload. The original never leaves this page.</p></div>
+      <div><div class="note info">AI answers can be wrong. Every fix should point back to a Microsoft Learn page. Check before you change a production flow.</div><div id="aiout"></div></div></div>`}</div>`;
+  if (S.aiMode === 'B') initRedactor();
+}
+
+function showErrMatches(list) {
+  const out = $('#errout'); if (!out) return;
+  out.innerHTML = list.length ? list.map(({ e }) => `<div class="match"><div class="h">${esc(e.title)}</div><div class="small">${esc(e.cause)}</div>
+    <ol>${e.fix.map(f => `<li>${esc(f)}</li>`).join('')}</ol><div class="small">📘 ${e.docs.map(docLink).join(' · ')}</div></div>`).join('')
+    : `<div class="card small">No match in the offline library. Try Mode B with a redacted screenshot, or search <a href="https://learn.microsoft.com/search/?terms=power%20automate" target="_blank" rel="noopener">Microsoft Learn ↗</a>.</div>`;
+}
+
+function initRedactor() {
+  const drop = $('#drop');
+  const load = file => { const img = new Image(); img.onload = () => { redactImg = img; redactRects = []; drawRedact(); }; img.src = URL.createObjectURL(file); };
+  $('#imgfile').onchange = e => e.target.files[0] && load(e.target.files[0]);
+  document.onpaste = e => { if (location.hash !== '#/errors' || S.aiMode !== 'B') return; const it = [...e.clipboardData.items].find(x => x.type.startsWith('image/')); if (it) load(it.getAsFile()); };
+  const upd = () => { $('#sendai').disabled = !(redactImg && $('#c1').checked && $('#c2').checked); };
+  $('#c1').onchange = upd; $('#c2').onchange = upd;
+  $('#sendai').onclick = sendAI;
+  if (redactImg) drawRedact();
+  drop.dataset.ready = '1';
+}
+function drawRedact() {
+  const drop = $('#drop'); if (!drop || !redactImg) return;
+  const maxW = 1280, sc = Math.min(1, maxW / redactImg.width);
+  let cv = drop.querySelector('canvas');
+  if (!cv) {
+    drop.innerHTML = ''; cv = document.createElement('canvas'); drop.appendChild(cv);
+    let start = null;
+    const pt = e => { const b = cv.getBoundingClientRect(); return { x: (e.clientX - b.left) * cv.width / b.width, y: (e.clientY - b.top) * cv.height / b.height }; };
+    cv.onmousedown = e => { start = pt(e); };
+    cv.onmousemove = e => { if (!start) return; const p = pt(e); drawRedact(); const c = cv.getContext('2d'); c.strokeStyle = '#ffd400'; c.lineWidth = 3; c.strokeRect(start.x, start.y, p.x - start.x, p.y - start.y); };
+    cv.onmouseup = e => { if (!start) return; const p = pt(e); const r = { x: Math.min(start.x, p.x), y: Math.min(start.y, p.y), w: Math.abs(p.x - start.x), h: Math.abs(p.y - start.y) }; start = null; if (r.w > 4 && r.h > 4) redactRects.push(r); drawRedact(); };
+  }
+  cv.width = Math.round(redactImg.width * sc); cv.height = Math.round(redactImg.height * sc);
+  const c = cv.getContext('2d'); c.drawImage(redactImg, 0, 0, cv.width, cv.height);
+  c.fillStyle = '#000'; redactRects.forEach(r => c.fillRect(r.x, r.y, r.w, r.h));
+}
+async function sendAI() {
+  const cv = $('#drop canvas'); const out = $('#aiout');
+  out.innerHTML = '<div class="ai-out">Thinking…</div>';
+  drawRedact();
+  try {
+    const res = await fetch('/api/ai', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode: 'image', image: cv.toDataURL('image/jpeg', 0.85), text: $('#aiq').value }) });
+    const j = await res.json();
+    out.innerHTML = `<div class="ai-out">${esc(j.answer || j.error || 'No answer.')}</div>`;
+  } catch (e) { out.innerHTML = `<div class="note bad">AI is not reachable (${esc(e.message)}). Is the Workers AI binding set up? See README. Mode A still works offline.</div>`; }
+}
+
+/* ================= OFFICE TOOLKIT ================= */
+function pageOffice() {
+  const card = (apps, title, body) => `<div class="card oc"><div class="apps">${apps.map(a => `<span class="tag">${a}</span>`).join('')}</div><h3>${title}</h3>${body}</div>`;
+  app().innerHTML = `<div class="page"><h1>Office Toolkit</h1><p class="lead">Your biggest pain points, ranked, with what works on a standard Army 365 license. 🟩 Army / work.</p>
+  <div class="grid2">
+  ${card(['Excel', 'SharePoint', 'Teams'], '1 · Compile taskings from many Excel files + drill down', `<ul>
+    <li><b>Build it:</b> <a href="#/wizard" data-recipe-link="tasking">Tasking Tracker recipe</a> merges every section's tracker into one list.</li>
+    <li><b>Drill down by section:</b> a SharePoint view grouped by Section.</li>
+    <li><b>Drill down by person:</b> a view filtered AssignedTo = [Me]. Everyone sees only their own taskings.</li>
+    <li><b>Supporting documents:</b> keep a DocLink column. Store the OPORD/FRAGORD/MOI in a library with metadata (Type, Date, Unit, Suspense).</li>
+    <li>Pin the list as a <b>Teams tab</b> in each section's channel.</li></ul>`)}
+  ${card(['Outlook', 'Teams', 'Excel'], '2 · Outlook groups from the manning roster (no admin rights)', `<ul>
+    <li>Flows can add/remove members of a <b>Microsoft 365 group you own</b> (Office 365 Groups connector: Add member / Remove member / List group members). ${docLink('groups')}</li>
+    <li>They <b>cannot</b> edit classic distribution lists or mail-enabled security groups. Those need Exchange admin.</li>
+    <li>Pattern: Master Roster (from Roster Merge) → compare to List group members → add missing, remove departed. Build with <b>② Build a sentence</b>: WHEN schedule · GET items from Master Roster · THEN Add member to group.</li>
+    <li>Get the group owner role on your section's Team. The Team <i>is</i> a Microsoft 365 group.</li></ul>`)}
+  ${card(['OneNote', 'PowerPoint', 'Word'], '3 · Training meeting slides from OneNote + FRAGORDs', `<ul>
+    <li>No standard connector edits PowerPoint files. The free path is <b>one source of truth</b>: a “Training Events” SharePoint list (built from the FRAGORD + schedule table your GenAI produces).</li>
+    <li>From that list: a <b>Create HTML table</b> flow emails or OneNote-pages the next 6 weeks. For slides, Excel for the web “Copy as picture” into the deck, or embed the list view in the meeting's Teams tab.</li>
+    <li>Keep the GenAI output in a <b>fixed CSV format</b> (Event, Start, End, Location, OIC, Uniform, Audience, Source para, Status) so it pastes straight into the Excel table.</li>
+    <li>Only use command-approved GenAI tools for anything CUI.</li></ul>`)}
+  ${card(['SharePoint', 'OneNote'], '4 · Monthly page: gains, losses, promotions', `<ul>
+    <li>Roster Merge stores <b>FirstSeen</b> and <b>LastSeen</b>. New = FirstSeen this month; Departed = LastSeen older than X days; Promotions = Rank changed (add a PrevRank column).</li>
+    <li>A monthly flow: Get items (filtered) → Create HTML table → <b>OneNote: Create page in a section</b> (standard connector). ${docLink('onenote')}</li></ul>`)}
+  ${card(['Excel', 'PowerPoint'], '5 · Living line & block chart', `<ul>
+    <li>Add <b>ReportsTo</b> and <b>Position</b> columns to the Master Roster.</li>
+    <li>Option A: Excel table (from the list) → org chart drawn by formulas/SmartArt you refresh monthly.</li>
+    <li>Option B: Visio Data Visualizer in Excel (check that it's available in your tenant first).</li>
+    <li>Because the roster updates daily, the chart is “living” as long as it reads from the list.</li></ul>`)}
+  ${card(['Outlook', 'Teams', 'Word', 'Excel'], 'Quick wins (no flows needed)', `<ul>
+    <li><b>Outlook:</b> Quick Steps for “Forward to S3 + flag”, rules by subject keywords (FRAGORD, TASKORD).</li>
+    <li><b>Teams:</b> a “Taskings” channel with the list as a tab. @mention the tag for each section.</li>
+    <li><b>Word:</b> Quick Parts / building blocks for OPORD paragraph shells. Save as a .dotx template in the library.</li>
+    <li><b>Excel:</b> always Ctrl+T (tables) + data validation dropdowns, so flows never break on typos.</li></ul>`)}
+  </div></div>`;
+}
+
+/* ================= ONENOTE (v2) ================= */
+function pageOneNote() {
+  app().innerHTML = `<div class="page"><h1>OneNote <span class="tag">v2 · planning</span></h1><p class="lead">Your setup: one page per month, with sub-pages holding the training plan.</p>
+  <div class="grid2"><div class="card"><h3 style="margin-top:0">What a flow can do with OneNote (standard connector)</h3><ul class="small">
+    <li>✅ <b>Create a page</b> in a section from HTML (tables included).</li><li>✅ <b>List pages</b> in a section and <b>read page content</b> as HTML.</li>
+    <li>⚠ Reading tables back out of HTML is fragile. Formatting changes break it.</li><li>❌ Editing an existing table in place isn't reliable.</li></ul><p class="small">📘 ${docLink('onenote')}</p></div>
+  <div class="card"><h3 style="margin-top:0">Recommended direction: Write, don't read</h3><p class="small">Keep events in a <b>Training Events</b> SharePoint list (the source of truth). A monthly flow <b>generates</b> that month's OneNote page and sub-page (training plan table, plus gains/losses/promotions from the Master Roster). OneNote becomes the readable notebook. The list is what flows trust.</p>
+  <p class="small"><b>Decide later:</b> if you must keep authoring in OneNote, v2 can add a “read” flow for one tightly formatted table per sub-page.</p></div></div>
+  <div class="note info">Coming in v2: a “Monthly OneNote page” recipe with guided build, once the Training Events list exists.</div></div>`;
+}
+
+/* ================= DOCS ================= */
+function pageDocs() {
+  const groups = { 'Start here': ['usgov', 'paLearn', 'designer', 'classicNew', 'trigger'], 'What you can use': ['connList', 'premium', 'scripts', 'copilotGov', 'padRegion'],
+    'Connectors': ['sharepoint', 'getItems', 'excel', 'teams', 'outlook', 'groups', 'users', 'onenote', 'planner', 'onedrive', 'powerbi', 'forms', 'approvals', 'word'],
+    'Building blocks': ['applyEach', 'condition', 'scopes', 'dataOps', 'variables', 'expr', 'pagination', 'copyPaste'], 'When it breaks': ['errors', 'errTrain', 'limits', 'exportImp'] };
+  app().innerHTML = `<div class="page"><h1>Docs Library</h1><p class="lead">Every source this site cites, all official Microsoft Learn. Read these to learn it yourself.</p>
+  <div class="grid3">${Object.entries(groups).map(([g, ids]) => `<div class="card"><h3 style="margin-top:0">${g}</h3><ul class="small" style="padding-left:18px;line-height:1.7">${ids.map(id => `<li>${docLink(id)}</li>`).join('')}</ul></div>`).join('')}</div>
+  <div class="card" style="margin-top:16px"><h3 style="margin-top:0">Glossary</h3><table class="lg">${Object.entries(GLOSSARY).map(([k, v]) => `<tr><td style="width:160px"><b>${esc(k)}</b></td><td>${esc(v.d)}</td><td style="width:260px">${docLink(v.doc)}</td></tr>`).join('')}</table></div></div>`;
+}
+
+/* ================= events ================= */
+document.addEventListener('click', async e => {
+  const t = e.target.closest('[data-copy],[data-view],[data-act],[data-recipe],[data-newtab],[data-ai],[data-wz],[data-wznav],[data-rmsrc],[data-gnav],[data-goto],[data-node],[data-tab],[data-err],[data-sb-add],[data-sb-rm],[data-recipe-link]');
+  if (!t) return;
+  const d = t.dataset;
+  if (d.copy !== undefined) return copy(d.copy);
+  if (d.recipeLink) { S.recipeId = d.recipeLink; S.view = 'preview'; S.wzStep = 0; save(); return; }
+  if (d.view) { S.view = d.view; save(); return route(); }
+  if (d.recipe) { S.recipeId = d.recipe; S.view = 'preview'; S.wzStep = 0; S.gstep = 0; S.sel = null; save(); return route(); }
+  if (d.newtab) { S.newTab = d.newtab; save(); return route(); }
+  if (d.ai) { S.aiMode = d.ai; save(); return route(); }
+  if (d.wz) { S.wzStep = +d.wz; save(); return route(); }
+  if (d.wznav) { S.wzStep += +d.wznav; save(); return route(); }
+  if (d.rmsrc) { const r = currentRecipe(); rdata(r).sources.splice(+d.rmsrc, 1); save(); return route(); }
+  if (d.gnav) { const r = currentRecipe(); S.gstep = Math.max(0, Math.min(r.steps.length - 1, S.gstep + +d.gnav)); if (+d.gnav > 0 && S.gstep === r.steps.length - 1 && t.textContent.includes('Finish')) toast('Flow built! 🎉'); save(); return route(); }
+  if (d.goto) { S.gstep = +d.goto; save(); return route(); }
+  if (d.tab && S.view === 'preview') { S.tab = d.tab; save(); return refreshPreview(currentRecipe()); }
+  if (d.node && S.view === 'preview') { S.sel = d.node; S.tab = 'params'; save(); return refreshPreview(currentRecipe()); }
+  if (d.err) { e.preventDefault(); const er = ERRORS.find(x => x.id === d.err); return showErrMatches([{ e: er }]); }
+  if (d.sbAdd !== undefined) { S.sentence.actions.push(''); save(); return route(); }
+  if (d.sbRm) { S.sentence.actions.splice(+d.sbRm, 1); save(); return route(); }
+  const r = S.recipeId ? currentRecipe() : null;
+  switch (d.act) {
+    case 'change': S.recipeId = null; save(); return route();
+    case 'deps': S.deps = !S.deps; save(); return refreshPreview(r);
+    case 'addsrc': rdata(r).sources.push({}); save(); return route();
+    case 'copyrows': return copy(sourcesTSV(r));
+    case 'print': return window.print();
+    case 'sheet': { const b = new Blob([buildSheet(r)], { type: 'text/plain' }); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = r.name.replace(/\W+/g, '-') + '-build-sheet.txt'; a.click(); return; }
+    case 'resetsb': S.sentence = emptySentence(); save(); return route();
+    case 'genflow': S.recipeId = 'custom'; S.view = 'preview'; S.wzStep = 0; S.gstep = 0; S.sel = null; delete S.data.custom; save(); return route();
+    case 'plain2blocks': {
+      S.plain = $('#plain').value; save();
+      let s = null;
+      if (S.aiMode === 'B') {
+        t.disabled = true; t.textContent = 'Asking AI…';
+        try { const res = await fetch('/api/ai', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode: 'blocks', text: S.plain }) }); const j = await res.json(); if (j.sentence) s = Object.assign(emptySentence(), j.sentence); }
+        catch { toast('AI unavailable, so the offline matcher was used'); }
+      }
+      S.sentence = s || matchPlain(S.plain); S.newTab = 'sentence'; save(); return route();
+    }
+    case 'undo': redactRects.pop(); return drawRedact();
+    case 'clearimg': redactImg = null; redactRects = []; return route();
+  }
+});
+
+document.addEventListener('input', e => {
+  const t = e.target, d = t.dataset;
+  if (d.inp || d.sf) {
+    const r = currentRecipe(), rd = rdata(r);
+    if (d.inp) rd.inputs[d.inp] = t.value; else rd.sources[+d.src][d.sf] = t.value;
+    const def = d.inp ? r.inputs.find(i => i.id === d.inp) : r.srcFields.find(f => f.id === d.sf);
+    t.className = inputClass(def, t.value);
+    save(); refreshPreview(r);
+    if (t.tagName === 'SELECT') route();
+    return;
+  }
+  if (t.id === 'errtxt') { t.className = 'ta ' + (t.value ? 'st-user' : ''); return showErrMatches(matchErrors(t.value)); }
+  if (d.sb) {
+    const s = S.sentence;
+    if (d.sb === 'loop') s.loop = t.checked;
+    else if (d.sb.startsWith('act')) s.actions[+d.sb.slice(3)] = t.value;
+    else s[d.sb] = t.value;
+    save();
+    if (t.tagName === 'SELECT' || t.type === 'checkbox') route();
+    else { t.classList.toggle('st-user', !!t.value); const m = sentenceMissing(s); const b = $('[data-act="genflow"]'); if (b) { b.disabled = !!m.length; b.nextElementSibling.textContent = m.length ? 'Still needed: ' + m.join(', ') : 'Ready.'; } }
+  }
+});
+
+document.addEventListener('keydown', e => {
+  if (!S.recipeId || (S.view !== 'guided' && S.view !== 'compact') || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
+  if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { const r = currentRecipe(); S.gstep = Math.max(0, Math.min(r.steps.length - 1, S.gstep + (e.key === 'ArrowRight' ? 1 : -1))); save(); route(); }
+});
+window.addEventListener('resize', () => { if (S.view === 'guided' && S.recipeId) placeSpotlight(currentRecipe().steps[Math.min(S.gstep, currentRecipe().steps.length - 1)]); });
+
+route();
