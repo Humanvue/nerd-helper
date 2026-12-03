@@ -216,7 +216,250 @@ function mergeRecipe(cfg) {
 
   if (drill) drill.forEach(d => add({ ch: 6, ...d }));
 
-  return { id, name, icon, summary, inputs, srcFields, keys, nodes, deps, chapters, steps: s, masterDef, srcListDef, outputs: cfg.outputs };
+  const rows = { step: 'Sources', item: 'Source', add: '+ Add another file', listInput: 'srcList',
+    header: ['Title', 'SiteURL', 'Library', 'FilePath', 'TableName', 'ColumnMap'],
+    tsv: (r, inp) => [r.name || '', inp.site || '', r.lib || 'Documents', r.filePath || '', r.table || '', columnMap(r, keys)] };
+  const lists2 = { listInput: 'masterList', label: 'Columns for', cols: masterDef.cols };
+  return { id, name, icon, summary, inputs, srcFields, keys, nodes, deps, chapters, steps: s, masterDef, srcListDef, rows, lists2, flowName: name + ' – Master' };
+}
+
+/* ------------------------------------------------------------------ */
+/* Outlook (Microsoft 365) group sync from the Master Roster            */
+/* ------------------------------------------------------------------ */
+function groupSyncRecipe() {
+  const G = "items('For_each_group')";
+  const em = "toLower(coalesce(item()?['mail'], item()?['userPrincipalName']))";
+  const filterRoster = `@and(not(empty(item()?['Email'])), or(empty(${G}?['SectionFilter']), equals(toLower(trim(coalesce(item()?['Section'], ''))), toLower(trim(${G}?['SectionFilter'])))))`;
+  const toAddCond = "@not(contains(body('Current_emails'), item()))";
+  const toRemCond = `@and(not(contains(body('Wanted_emails'), ${em})), not(contains(toLower(coalesce(${G}?['Keep'], '')), ${em})), not(equals(${em}, toLower('{{me}}'))))`;
+  const removeGate = `and(equals(${G}?['Mode'], 'Full sync'), lessOrEquals(length(body('To_remove')), int(coalesce(${G}?['MaxRemovals'], '5'))))`;
+  const rosterFilter = "LastSeen ge '@{addDays(utcNow(), -{{staleDays}})}'";
+  const subject = `Group sync · @{${G}?['Title']} · +@{length(body('To_add'))} / −@{length(body('To_remove'))}`;
+
+  const inputs = [
+    { id: 'site', label: 'SharePoint / Teams site URL', req: true, ph: 'https://<tenant>.sharepoint-mil.us/sites/YourTeam', help: 'The same site that holds your Master Roster.' },
+    { id: 'rosterList', label: 'Roster list name', def: 'Master Roster', help: 'Built by the Roster Merge recipe. It needs Email, Section and LastSeen columns.' },
+    { id: 'mapList', label: 'Name of the group settings list', def: 'Group Sync Map', help: 'One row per group the flow manages.' },
+    { id: 'staleDays', label: 'Treat someone as gone after (days off every roster)', def: '3', help: 'Stops one bad roster upload from removing people. Roster Merge updates LastSeen every morning.' },
+    { id: 'me', label: 'Your email (gets the summary, never removed)', req: true, ph: 'first.m.last.mil@army.mil' },
+    { id: 'hour', label: 'Run every morning at (hour, 0–23)', def: '6', help: 'Set it an hour after Roster Merge.' },
+  ];
+
+  const srcFields = [
+    { id: 'name', label: 'Group name (for your summary email)', req: true, ph: 'HHC Leaders' },
+    { id: 'groupId', label: 'Group ID', req: true, ph: '1a2b3c4d-…-…', help: 'Teams: ••• next to the team → Get link to team → copy the part after groupId=. Outlook-only group: see Guided Build step 2.' },
+    { id: 'section', label: 'Only people in this Section (blank = everyone)', ph: 'Blank = whole roster', help: 'Must match the Section values in your Master Roster exactly (capitals do not matter).' },
+    { id: 'mode', label: 'What should the flow do?', type: 'select', def: 'Report',
+      options: [['Report', 'Report only: email me the changes (start here)'], ['Add only', 'Add new people, never remove'], ['Full sync', 'Add new people and remove people who left']],
+      warn: { 'Full sync': '⚠ Removals are capped by “Max removals per run”. Run in Report mode for a week first and check the emails.' } },
+    { id: 'keep', label: 'Never remove these emails (separate with ;)', ph: 'cdr@army.mil; attached.soldier@army.mil', help: 'Attachments, civilians, leaders from other units: anyone not on your roster who should stay.' },
+    { id: 'maxRem', label: 'Max removals per run', def: '5', help: 'If more people would be removed, the flow removes nobody and just reports. Protects you from an empty or broken roster.' },
+  ];
+
+  const nodes = [
+    { id: 'trg', title: 'Recurrence', ic: 'rec', g: '⏱', conn: 'Schedule', badge: '1', doc: 'schedule', search: 'Recurrence',
+      fields: [
+        { id: 'int', label: 'Interval', req: true, kind: 'auto', v: '1' },
+        { id: 'freq', label: 'Frequency', req: true, kind: 'auto', v: 'Day' },
+        { id: 'hours', label: 'At these hours', kind: 'user', v: '{{hour}}', why: 'After Roster Merge has refreshed the roster.' },
+      ] },
+    { id: 'map', title: 'Get Group Map', rename: true, ic: 'sp', g: 'S', conn: 'SharePoint', badge: '2', doc: 'getItems', search: 'Get items',
+      fields: [
+        { id: 'site', label: 'Site Address', req: true, kind: 'user', v: '{{site}}' },
+        { id: 'list', label: 'List Name', req: true, kind: 'user', v: '{{mapList}}' },
+      ] },
+    { id: 'ros', title: 'Get Active Roster', rename: true, ic: 'sp', g: 'S', conn: 'SharePoint', badge: '3', doc: 'getItems', search: 'Get items',
+      fields: [
+        { id: 'site', label: 'Site Address', req: true, kind: 'user', v: '{{site}}' },
+        { id: 'list', label: 'List Name', req: true, kind: 'user', v: '{{rosterList}}' },
+        { id: 'filter', label: 'Filter Query', kind: 'auto', v: rosterFilter, why: 'Only people seen on a roster in the last few days count as “in the unit”.' },
+        { id: 'top', label: 'Top Count', kind: 'auto', v: '5000', why: 'Default is only 100 items.' },
+      ], gotcha: 'Type the Filter Query text, then put the addDays(...) part in with the fx (expression) box so it becomes a purple token.' },
+    { id: 'loop', title: 'For each group', rename: true, type: 'loop', ic: 'ctl', g: '↻', conn: 'Control', badge: '4', doc: 'applyEach', search: 'For each',
+      fields: [{ id: 'from', label: 'Select an output from previous steps', req: true, kind: 'auto', v: "outputs('Get_Group_Map')?['body/value']", expr: true, why: 'Once per row in your group settings list.' }],
+      children: [
+        { id: 'filt', title: 'Filter roster to group', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', badge: '5', doc: 'dataOps', search: 'Filter array',
+          fields: [
+            { id: 'from', label: 'From', req: true, kind: 'auto', v: "outputs('Get_Active_Roster')?['body/value']", expr: true },
+            { id: 'cond', label: 'Condition (Edit in advanced mode)', req: true, kind: 'auto', v: filterRoster, expr: true, why: 'Has an email AND (no Section filter OR Section matches).' },
+          ] },
+        { id: 'want', title: 'Wanted emails', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', badge: '6', doc: 'dataOps', search: 'Select',
+          fields: [
+            { id: 'from', label: 'From', req: true, kind: 'auto', v: "body('Filter_roster_to_group')", expr: true },
+            { id: 'map', label: 'Map (switch to text mode)', req: true, kind: 'auto', v: "toLower(trim(item()?['Email']))", expr: true, why: 'A plain list of lowercase emails: who SHOULD be in the group.' },
+          ] },
+        { id: 'mem', title: 'List group members', ic: 'gr', g: 'G', conn: 'Office 365 Groups', badge: '7', doc: 'groups', search: 'List group members',
+          fields: [
+            { id: 'gid', label: 'Group Id', req: true, kind: 'auto', v: `${G}?['GroupId']`, expr: true, why: 'Choose “Enter custom value”, then insert the GroupId token.' },
+            { id: 'top', label: 'Top', kind: 'auto', v: '999', why: 'Default is only 100 members.' },
+          ] },
+        { id: 'have', title: 'Current emails', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', badge: '8', doc: 'dataOps', search: 'Select',
+          fields: [
+            { id: 'from', label: 'From', req: true, kind: 'auto', v: "outputs('List_group_members')?['body/value']", expr: true },
+            { id: 'map', label: 'Map (switch to text mode)', req: true, kind: 'auto', v: em, expr: true, why: 'Who IS in the group now, in the same lowercase format.' },
+          ] },
+        { id: 'add', title: 'To add', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', badge: '9', doc: 'dataOps', search: 'Filter array',
+          fields: [
+            { id: 'from', label: 'From', req: true, kind: 'auto', v: "body('Wanted_emails')", expr: true },
+            { id: 'cond', label: 'Condition (Edit in advanced mode)', req: true, kind: 'auto', v: toAddCond, expr: true, why: 'On the roster but not in the group = gains.' },
+          ] },
+        { id: 'rem', title: 'To remove', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', badge: '10', doc: 'dataOps', search: 'Filter array',
+          fields: [
+            { id: 'from', label: 'From', req: true, kind: 'auto', v: "outputs('List_group_members')?['body/value']", expr: true },
+            { id: 'cond', label: 'Condition (Edit in advanced mode)', req: true, kind: 'auto', v: toRemCond, expr: true, why: 'In the group but not on the roster = losses. Skips your Keep list and you.' },
+          ] },
+        { id: 'cAdd', title: 'Adds allowed?', rename: true, type: 'cond', ic: 'ctl', g: '◇', conn: 'Control', badge: '11', doc: 'condition', search: 'Condition',
+          fields: [
+            { id: 'left', label: 'Choose a value', req: true, kind: 'auto', v: `${G}?['Mode']`, expr: true },
+            { id: 'op', label: 'Operator', req: true, kind: 'auto', v: 'is not equal to' },
+            { id: 'right', label: 'Choose a value', req: true, kind: 'auto', v: 'Report' },
+          ],
+          yes: [{ id: 'aLoop', title: 'For each gain', rename: true, type: 'loop', ic: 'ctl', g: '↻', conn: 'Control', badge: '12', doc: 'applyEach', search: 'For each',
+            fields: [{ id: 'from', label: 'Select an output from previous steps', req: true, kind: 'auto', v: "body('To_add')", expr: true }],
+            children: [
+              { id: 'find', title: 'Find user', rename: true, ic: 'us', g: 'U', conn: 'Office 365 Users', badge: '13', doc: 'users', search: 'Search for users (V2)',
+                fields: [
+                  { id: 'term', label: 'Search term', req: true, kind: 'auto', v: 'item()', expr: true },
+                  { id: 'top', label: 'Top', kind: 'auto', v: '1' },
+                ], gotcha: 'Army email and sign-in name (UPN) are not always the same. This step looks up the real UPN from the email.' },
+              { id: 'addm', title: 'Add member to group', ic: 'gr', g: 'G', conn: 'Office 365 Groups', badge: '14', doc: 'groups', search: 'Add member to group',
+                fields: [
+                  { id: 'gid', label: 'Group Id', req: true, kind: 'auto', v: `${G}?['GroupId']`, expr: true },
+                  { id: 'upn', label: 'User Principal Name', req: true, kind: 'auto', v: "first(outputs('Find_user')?['body/value'])?['UserPrincipalName']", expr: true },
+                ], settings: [{ id: 'ra', label: 'Run after', kind: 'auto', v: 'Leave default', why: 'If one person fails, the run shows red and the rest still get added next day.' }] },
+            ] }],
+          no: [] },
+        { id: 'cRem', title: 'Safe to remove?', rename: true, type: 'cond', ic: 'ctl', g: '◇', conn: 'Control', badge: '15', doc: 'condition', search: 'Condition',
+          fields: [
+            { id: 'left', label: 'Choose a value', req: true, kind: 'auto', v: removeGate, expr: true, why: 'Full sync mode AND not more than your max removals.' },
+            { id: 'op', label: 'Operator', req: true, kind: 'auto', v: 'is equal to' },
+            { id: 'right', label: 'Choose a value', req: true, kind: 'auto', v: 'true', expr: true },
+          ],
+          yes: [{ id: 'rLoop', title: 'For each loss', rename: true, type: 'loop', ic: 'ctl', g: '↻', conn: 'Control', badge: '16', doc: 'applyEach', search: 'For each',
+            fields: [{ id: 'from', label: 'Select an output from previous steps', req: true, kind: 'auto', v: "body('To_remove')", expr: true }],
+            children: [
+              { id: 'remm', title: 'Remove member from group', ic: 'gr', g: 'G', conn: 'Office 365 Groups', badge: '17', doc: 'groups', search: 'Remove member from group',
+                fields: [
+                  { id: 'gid', label: 'Group Id', req: true, kind: 'auto', v: `${G}?['GroupId']`, expr: true },
+                  { id: 'upn', label: 'User Principal Name', req: true, kind: 'auto', v: "item()?['userPrincipalName']", expr: true },
+                ] },
+            ] }],
+          no: [] },
+        { id: 'tbl', title: 'Losses table', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', badge: '18', doc: 'dataOps', search: 'Create HTML table',
+          fields: [
+            { id: 'from', label: 'From', req: true, kind: 'auto', v: "body('To_remove')", expr: true },
+            { id: 'cols', label: 'Columns: Custom', kind: 'auto', v: "Name = item()?['displayName'] · Email = item()?['mail']", why: 'A readable table of who is leaving the group.' },
+          ] },
+        { id: 'mail', title: 'Send an email (V2)', ic: 'ol', g: 'O', conn: 'Office 365 Outlook', badge: '19', doc: 'outlook', search: 'Send an email (V2)',
+          fields: [
+            { id: 'to', label: 'To', req: true, kind: 'user', v: '{{me}}' },
+            { id: 'subj', label: 'Subject', req: true, kind: 'auto', v: subject },
+            { id: 'body', label: 'Body', kind: 'auto', v: `Mode: @{${G}?['Mode']}<br>Gains: @{join(body('To_add'), ', ')}<br>Losses: @{body('Losses_table')}` },
+          ], gotcha: 'In Full sync, if losses are more than Max removals, nobody was removed. The email is your cue to check the roster.' },
+      ] },
+  ];
+
+  const deps = [
+    ['in:mapList', 'f:map.list', 'settings list'], ['in:rosterList', 'f:ros.list', 'roster'],
+    ['n:map', 'f:loop.from', 'one loop per group'], ['n:ros', 'f:filt.from', 'active Soldiers'],
+    ['n:filt', 'f:want.from', ''], ['n:mem', 'f:have.from', 'members now'],
+    ['n:want', 'f:add.from', 'should be in'], ['n:have', 'f:add.cond', 'are in'], ['n:mem', 'f:rem.from', ''],
+    ['n:add', 'f:aLoop.from', 'gains'], ['n:rem', 'f:rLoop.from', 'losses'], ['in:me', 'f:mail.to', 'you'],
+  ];
+
+  const chapters = ['Check the group & prep SharePoint', 'Create the flow', 'Read roster & settings', 'Compare roster to group', 'Add & remove', 'Email the summary', 'Test in Report mode'];
+  const s = [];
+  const add = o => s.push(o);
+  const ALL = ['trg', 'map', 'ros', 'loop', 'filt', 'want', 'mem', 'have', 'add', 'rem', 'cAdd', 'aLoop', 'find', 'addm', 'cRem', 'rLoop', 'remm', 'tbl', 'mail'];
+  const upTo = id => ALL.slice(0, ALL.indexOf(id) + 1);
+
+  // Chapter 0
+  add({ ch: 0, screen: 'sp', sp: 'view', target: '[data-sp="view"]', title: 'Is it the right kind of group?',
+    text: 'Flows can only change **Microsoft 365 groups that you own**. Classic distribution lists (the old GAL groups) need Exchange admin, so no flow can touch them.',
+    do: ['In Outlook on the web, look in the left pane under **Groups**. If your group is there, it is a Microsoft 365 group ✅', 'Every **Team** in Teams is also a Microsoft 365 group ✅', 'Open the group → **Members**: you must show as **Owner**'],
+    why: 'If it is a distribution list, keep Mode = **Report**. You still get a daily “add these / remove these” email to make the changes by hand in Outlook.',
+    check: 'The group is a Microsoft 365 group (or Team) and you are an owner.', doc: 'groups' });
+  add({ ch: 0, screen: 'pa-home', target: '[data-home="create"]', title: 'Get the Group ID',
+    text: 'The flow needs each group\'s ID (a long code). Easiest way depends on the group.',
+    do: ['**Team:** in Teams, **•••** next to the team name → **Get link to team** → copy the text between **groupId=** and **&**', '**Outlook-only group:** in any flow, add **List group members**, pick the group from the dropdown, then open **Code view**: copy the **groupId** value', 'Paste it into this site\'s **Groups** step'],
+    check: 'You have a code like 1a2b3c4d-5e6f-…' });
+  add({ ch: 0, screen: 'sp', sp: 'cols', spCols: ['Title', 'Section', 'Email', 'LastSeen'], target: '.sp-cols', title: 'Make sure the roster has emails',
+    text: 'Group sync matches people by **email**.',
+    do: ['Open [[v:{{rosterList}}]]. If there is no **Email** column, add a **Single line of text** column named [[v:Email]]', 'In the **Roster Merge** recipe, fill in **Column header for “Email”** for each source that has emails, and update its row in Roster Sources', 'Add **Map → Email** to the Select step of your Roster Merge flow (same pattern as the other columns)'],
+    check: 'After the next Roster Merge run, the Email column is filled for most people.' });
+  add({ ch: 0, screen: 'sp', sp: 'cols', spCols: ['Title', 'GroupId', 'SectionFilter', 'Mode', 'Keep', 'MaxRemovals'], target: '.sp-cols', title: 'Create the “{{mapList}}” list',
+    do: ['**+ New → List → Blank list** → name it [[v:{{mapList}}]]', 'Single line of text: [[v:GroupId]] [[v:SectionFilter]] [[v:Mode]]', 'Multiple lines of text: [[v:Keep]] · Number: [[v:MaxRemovals]]'],
+    why: 'Adding a new group later = one new row. No flow edits.' });
+  add({ ch: 0, screen: 'sp', sp: 'grid', target: '[data-sp="grid"]', title: 'Paste your groups',
+    do: [`Open [[v:{{mapList}}]] → **Edit in grid view**`, 'Copy the rows from this site\'s **Review & export** step → click the first Title cell → **Ctrl+V** → **Exit grid view**'],
+    check: 'One row per group, Mode = Report.' });
+
+  // Chapter 1
+  add({ ch: 1, screen: 'pa-home', target: '[data-home="create"]', title: 'Open Power Automate (DoD)',
+    do: ['Go to [[v:https://make.powerautomate.appsplatform.us]]', 'Click **+ Create**'], doc: 'usgov' });
+  add({ ch: 1, screen: 'pa-home', home: 'tiles', target: '[data-tile="scheduled"]', title: 'Pick “Scheduled cloud flow”', do: ['Click **Scheduled cloud flow**'] });
+  add({ ch: 1, screen: 'dlg', target: '[data-dlg="form"]', title: 'Name it and set the schedule',
+    do: ['Flow name: [[v:Outlook Group Sync]]', 'Repeat every: [[v:1]] [[v:Day]]', 'Click **Create**'] });
+  add({ ch: 1, screen: 'designer', show: ['trg'], sel: 'trg', panel: 'params', target: '[data-field="trg.hours"]', title: 'Run after Roster Merge',
+    do: ['Show all → Time zone: yours', 'At these hours: [[v:{{hour}}]]'], doc: 'schedule' });
+
+  // Chapter 2
+  add({ ch: 2, screen: 'designer', show: upTo('map'), sel: 'map', panel: 'params', target: '[data-field="map.list"]', title: 'Read the group settings',
+    do: ['+ → **Get items** (SharePoint) → rename [[v:Get Group Map]]', 'Site: [[v:{{site}}]] · List: [[v:{{mapList}}]]'] });
+  add({ ch: 2, screen: 'designer', show: upTo('ros'), sel: 'ros', panel: 'params', target: '[data-field="ros.filter"]', title: 'Read the active roster',
+    do: ['+ → **Get items** → rename [[v:Get Active Roster]]', 'Site: [[v:{{site}}]] · List: [[v:{{rosterList}}]]', `Show all → Filter Query: [[v:${rosterFilter}]]`, 'Top Count: [[v:5000]]'],
+    why: 'People who dropped off every roster for {{staleDays}}+ days are treated as gone.', doc: 'getItems' });
+  add({ ch: 2, screen: 'designer', show: upTo('loop'), sel: 'loop', panel: 'params', target: '[data-field="loop.from"]', title: 'Loop over your groups',
+    do: ['+ → **For each** (Control) → rename [[v:For each group]]', "Select an output: [[v:outputs('Get_Group_Map')?['body/value']]]"] });
+
+  // Chapter 3
+  add({ ch: 3, screen: 'designer', show: upTo('filt'), sel: 'filt', panel: 'params', target: '[data-field="filt.cond"]', title: 'Keep only this group\'s people',
+    text: 'Inside the loop: **Filter array** (Data Operation). Click **Edit in advanced mode** and paste the whole condition.',
+    do: ['Rename [[v:Filter roster to group]]', "From: [[v:outputs('Get_Active_Roster')?['body/value']]]", `Condition: [[v:${filterRoster}]]`], doc: 'dataOps' });
+  add({ ch: 3, screen: 'designer', show: upTo('want'), sel: 'want', panel: 'params', target: '[data-field="want.map"]', title: 'Make a plain list of wanted emails',
+    do: ['**Select** → rename [[v:Wanted emails]]', "From: [[v:body('Filter_roster_to_group')]]", 'Click the **T** icon (text mode) next to Map', "Map: [[v:toLower(trim(item()?['Email']))]]"],
+    why: 'Text mode makes a simple list of emails instead of a table, so it is easy to compare.' });
+  add({ ch: 3, screen: 'designer', show: upTo('mem'), sel: 'mem', panel: 'params', target: '[data-field="mem.gid"]', title: 'Read who is in the group now',
+    do: ['**List group members** (Office 365 Groups)', `Group Id → Enter custom value → [[v:${G}?['GroupId']]]`, 'Top: [[v:999]]'], doc: 'groups' });
+  add({ ch: 3, screen: 'designer', show: upTo('have'), sel: 'have', panel: 'params', target: '[data-field="have.map"]', title: 'Same format for current members',
+    do: ['**Select** → rename [[v:Current emails]]', "From: [[v:outputs('List_group_members')?['body/value']]]", `Text mode Map: [[v:${em}]]`] });
+  add({ ch: 3, screen: 'designer', show: upTo('add'), sel: 'add', panel: 'params', target: '[data-field="add.cond"]', title: 'Find the gains',
+    do: ['**Filter array** → rename [[v:To add]]', "From: [[v:body('Wanted_emails')]]", `Advanced mode: [[v:${toAddCond}]]`] });
+  add({ ch: 3, screen: 'designer', show: upTo('rem'), sel: 'rem', panel: 'params', target: '[data-field="rem.cond"]', title: 'Find the losses',
+    do: ['**Filter array** → rename [[v:To remove]]', "From: [[v:outputs('List_group_members')?['body/value']]]", `Advanced mode: [[v:${toRemCond}]]`],
+    why: 'It never lists you or anyone in the Keep column.' });
+
+  // Chapter 4
+  add({ ch: 4, screen: 'designer', show: upTo('addm'), sel: 'addm', panel: 'params', target: '[data-node="cAdd"]', title: 'Add the gains',
+    do: ['**Condition** → rename [[v:Adds allowed?]] → Mode **is not equal to** [[v:Report]]', 'In **True**: **For each** → rename [[v:For each gain]] → [[v:' + "body('To_add')" + ']]', 'Inside: **Search for users (V2)** (Office 365 Users) → rename [[v:Find user]] → Search term [[v:item()]], Top [[v:1]]', "Then **Add member to group** → Group Id [[v:" + `${G}?['GroupId']` + "]] → UPN [[v:first(outputs('Find_user')?['body/value'])?['UserPrincipalName']]]"], doc: 'users' });
+  add({ ch: 4, screen: 'designer', show: upTo('remm'), sel: 'cRem', panel: 'params', target: '[data-node="cRem"]', title: 'Remove the losses (safely)',
+    do: ['**Condition** → rename [[v:Safe to remove?]]', `Left: [[v:${removeGate}]] · **is equal to** · Right: [[v:true]] (as an expression)`, 'In **True**: **For each** → rename [[v:For each loss]] → [[v:' + "body('To_remove')" + ']]', "Inside: **Remove member from group** → Group Id [[v:" + `${G}?['GroupId']` + "]] → UPN [[v:item()?['userPrincipalName']]]"],
+    why: 'Removals only happen in Full sync mode, and never when more than MaxRemovals would go. A half-empty roster cannot wipe your group.' });
+
+  // Chapter 5
+  add({ ch: 5, screen: 'designer', show: upTo('tbl'), sel: 'tbl', panel: 'params', target: '[data-field="tbl.cols"]', title: 'Make a table of losses',
+    do: ['**Create HTML table** → rename [[v:Losses table]] (after both conditions, still in the loop)', "From: [[v:body('To_remove')]]", "Columns: **Custom** → Name [[v:item()?['displayName']]] · Email [[v:item()?['mail']]]"] });
+  add({ ch: 5, screen: 'designer', show: ['all'], sel: 'mail', panel: 'params', target: '[data-field="mail.subj"]', title: 'Email yourself the summary',
+    do: ['**Send an email (V2)** (Office 365 Outlook)', 'To: [[v:{{me}}]]', `Subject: [[v:${subject}]]`, `Body: [[v:Mode: @{${G}?['Mode']}<br>Gains: @{join(body('To_add'), ', ')}<br>Losses: @{body('Losses_table')}]]`], doc: 'outlook' });
+
+  // Chapter 6
+  add({ ch: 6, screen: 'designer', show: ['all'], target: '[data-cmd="checker"]', title: 'Save, check, test',
+    do: ['**Save** → **Flow checker**: fix any errors', '**Test → Manually → Run flow**'], alt: 'Errors? Paste them into **Error Help**.' });
+  add({ ch: 6, screen: 'run', target: '.runs tr.ok', title: 'Read the Report email',
+    do: ['Check the email: are the gains and losses really right?', 'Wrong people in Losses? Add them to **Keep**, or fix their Section/Email in the roster', 'Run in **Report** mode for about a week'],
+    check: 'A week of emails that look right.' });
+  add({ ch: 6, screen: 'sp', sp: 'grid', target: '[data-sp="grid"]', title: 'Turn it on for real',
+    do: [`In [[v:{{mapList}}]], change Mode to [[v:Add only]] first`, 'After another clean week: [[v:Full sync]]', 'Make sure the flow is **On**'],
+    check: 'Gains show up in the group the morning after they hit the roster. 🎉' });
+
+  const rows = { step: 'Groups', item: 'Group', add: '+ Add another group', listInput: 'mapList',
+    header: ['Title', 'GroupId', 'SectionFilter', 'Mode', 'Keep', 'MaxRemovals'],
+    tsv: (r) => [r.name || '', r.groupId || '', r.section || '', r.mode || 'Report', r.keep || '', r.maxRem || '5'] };
+  const lists2 = { listInput: 'rosterList', label: 'Your roster list needs these columns:', cols: ['Email', 'Section', 'LastSeen'] };
+
+  return { id: 'groupsync', name: 'Outlook Group Sync', icon: '👥', flowName: 'Outlook Group Sync',
+    summary: 'Keep Microsoft 365 / Teams groups you own matched to the Master Roster: report, add gains, and (safely) remove losses. No admin rights needed.',
+    inputs, srcFields, nodes, deps, chapters, steps: s, rows, lists2 };
 }
 
 /* ------------------------------------------------------------------ */
@@ -225,13 +468,14 @@ export const RECIPES = [
     id: 'roster', name: 'Roster Merge', icon: '🪖',
     summary: 'Combine rosters from many SharePoint / Teams folders into one Master Roster list, matched on DoD ID (or name when a file has no DoD ID).',
     srcListDef: 'Roster Sources',
-    masterDef: { name: 'Master Roster', cols: ['Title', 'DODID', 'NameKey', 'LastName', 'FirstName', 'Rank', 'Section', 'IPPSAID', 'GCSSID', 'SourceName', 'MatchMethod', 'FirstSeen', 'LastSeen'] },
+    masterDef: { name: 'Master Roster', cols: ['Title', 'DODID', 'NameKey', 'LastName', 'FirstName', 'Rank', 'Section', 'Email', 'IPPSAID', 'GCSSID', 'SourceName', 'MatchMethod', 'FirstSeen', 'LastSeen'] },
     keys: [
       { id: 'DODID', label: 'DoD ID (EDIPI)', ph: 'DODID', help: 'Leave blank if this file has no DoD ID.' },
       { id: 'LastName', label: 'Last name', req: true, ph: 'Last Name', help: 'Only one “LAST, FIRST MI” column? Add two helper columns in Excel: =TRIM(TEXTBEFORE(A2,",")) and =TRIM(TEXTAFTER(A2,","))' },
       { id: 'FirstName', label: 'First name', req: true, ph: 'First Name' },
       { id: 'Rank', label: 'Rank', ph: 'RANK' },
       { id: 'Section', label: 'Section / platoon', ph: 'Section' },
+      { id: 'Email', label: 'Email (army.mil)', ph: 'Email', help: 'Needed for the Outlook Group Sync recipe. Leave blank if this file has no emails.' },
       { id: 'IPPSAID', label: 'IPPS-A Employee ID', ph: 'Employee ID' },
       { id: 'GCSSID', label: 'GCSS-A number', ph: 'GCSS' },
     ],
@@ -277,6 +521,7 @@ export const RECIPES = [
         check: 'The section opens Teams and sees the live tracker.' },
     ],
   }),
+  groupSyncRecipe(),
 ];
 
 export function getRecipe(id) { return RECIPES.find(r => r.id === id); }

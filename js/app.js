@@ -1,6 +1,6 @@
 // Kurt's super cool nerd helper: app shell, router, pages.
 import { DOCS, PORTAL, CATALOG, AVAIL, GLOSSARY } from './catalog.js';
-import { RECIPES, getRecipe, columnMap } from './recipes.js';
+import { RECIPES, getRecipe } from './recipes.js';
 import { ERRORS, matchErrors } from './errors.js';
 import { esc, fmt, resolve, renderDesigner, renderLegend, drawDeps, docLink, allNodes } from './designer.js';
 import { emptySentence, renderSentence, matchPlain, sentenceMissing, sentenceToRecipe } from './builder.js';
@@ -119,7 +119,7 @@ function pageNewFlow() {
 const aiSeg = () => `<button data-ai="A" class="${S.aiMode === 'A' ? 'on' : ''}">A · Offline</button><button data-ai="B" class="${S.aiMode === 'B' ? 'on' : ''}">B · AI</button>`;
 
 /* ---------- Preview (wizard form + designer + legend) ---------- */
-function wizardSteps(r) { return r.srcFields ? ['Basics', 'Sources', 'Review & export'] : ['Your values', 'Review & export']; }
+function wizardSteps(r) { return r.srcFields ? ['Basics', r.rows.step, 'Review & export'] : ['Your values', 'Review & export']; }
 
 function renderPreview(r, head) {
   const steps = wizardSteps(r);
@@ -140,7 +140,7 @@ function renderPreview(r, head) {
 
 function refreshPreview(r) {
   const inp = effInputs(r);
-  const flowName = r.custom ? r.name : r.name + ' – Master';
+  const flowName = r.flowName || r.name;
   $('#designer').innerHTML = renderDesigner(r, inp, { show: ['all'], sel: S.sel, panel: S.tab, depsOn: S.deps, flowName });
   $('#legend').innerHTML = renderLegend(r, inp);
   const miss = missingCount(r);
@@ -166,23 +166,24 @@ function renderWizardForm(r, step) {
     return `<div class="card">${(r.inputs || []).map(i => `<div class="fld"><label>${esc(i.label)}${i.req ? ' <span class="rq">*</span>' : ''}</label>
       ${inputHTML(i, d.inputs[i.id], `data-inp="${i.id}" data-in="${i.id}"`)}${i.help ? `<div class="help">${esc(i.help)}</div>` : ''}</div>`).join('') || '<p class="small muted">Nothing to fill in. Everything is set on the cards.</p>'}${next}</div>`;
   }
-  if (step === 'Sources') {
-    return `${d.sources.map((s, si) => `<div class="src"><h4>Source ${si + 1}${s.name ? ' · ' + esc(s.name) : ''}${d.sources.length > 1 ? `<button class="x" data-rmsrc="${si}">✕ remove</button>` : ''}</h4>
+  if (r.srcFields && step === r.rows.step) {
+    return `${d.sources.map((s, si) => `<div class="src"><h4>${r.rows.item} ${si + 1}${s.name ? ' · ' + esc(s.name) : ''}${d.sources.length > 1 ? `<button class="x" data-rmsrc="${si}">✕ remove</button>` : ''}</h4>
       ${r.srcFields.map(f => {
         const warn = f.warn && f.warn[s[f.id] || f.def];
         return `<div class="fld"><label>${esc(f.label)}${f.req ? ' <span class="rq">*</span>' : ''}</label>${inputHTML(f, s[f.id], `data-src="${si}" data-sf="${f.id}"`)}
         ${f.help ? `<div class="help">${esc(f.help)}</div>` : ''}${warn ? `<div class="note bad">${esc(warn)}</div>` : ''}</div>`;
       }).join('')}</div>`).join('')}
-      <button class="btn" data-act="addsrc">+ Add another file</button>${next}`;
+      <button class="btn" data-act="addsrc">${r.rows.add}</button>${next}`;
   }
   // Review & export
   const miss = missingCount(r);
   let h = `<div class="card">${miss ? `<div class="note bad">🔴 ${miss} required value(s) still empty. Red fields on the earlier steps.</div>` : '<div class="note info">✅ Everything required is filled in.</div>'}`;
   if (r.srcFields) {
-    h += `<p class="small"><b>1.</b> Rows for your <b>${esc(effInputs(r).srcList)}</b> list (paste in grid view):</p>
+    const inp = effInputs(r);
+    h += `<p class="small"><b>1.</b> Rows for your <b>${esc(inp[r.rows.listInput])}</b> list (paste in grid view):</p>
       <button class="btn sm pri" data-act="copyrows">📋 Copy rows for grid view</button>
-      <p class="small" style="margin-top:12px"><b>2.</b> Columns for <b>${esc(effInputs(r).masterList)}</b>:</p>
-      <div class="small mono" style="background:#f6f8f6;padding:6px;border-radius:6px">${esc(r.masterDef.cols.join(', '))}</div>
+      <p class="small" style="margin-top:12px"><b>2.</b> ${esc(r.lists2.label)} <b>${esc(inp[r.lists2.listInput])}</b></p>
+      <div class="small mono" style="background:#f6f8f6;padding:6px;border-radius:6px">${esc(r.lists2.cols.join(', '))}</div>
       <p class="small" style="margin-top:12px"><b>3.</b> Then follow the <b>Guided Build</b> (top right) or the callout table below.</p>`;
   } else h += `<p class="small">Follow the <b>Guided Build</b> or the callout table below.</p>`;
   h += `<button class="btn sm" data-act="sheet" style="margin-top:8px">⬇ Download build sheet</button>${next}</div>`;
@@ -191,14 +192,14 @@ function renderWizardForm(r, step) {
 
 function sourcesTSV(r) {
   const inp = effInputs(r), d = rdata(r);
-  return d.sources.map(s => [s.name || '', inp.site || '', s.lib || 'Documents', s.filePath || '', s.table || '', columnMap(s, r.keys)].join('\t')).join('\n');
+  return d.sources.map(s => r.rows.tsv(s, inp).join('\t')).join('\n');
 }
 
 function buildSheet(r) {
   const inp = effInputs(r);
   const L = [`${r.name}: BUILD SHEET`, `Generated by Kurt's super cool nerd helper · ${new Date().toLocaleString()}`, `Portal: ${PORTAL}`, ''];
   if (r.srcFields) {
-    L.push(`SOURCES LIST: ${inp.srcList}`, 'Title | SiteURL | Library | FilePath | TableName | ColumnMap', sourcesTSV(r).replace(/\t/g, ' | '), '', `COMBINED LIST: ${inp.masterList}`, 'Columns: ' + r.masterDef.cols.join(', '), '');
+    L.push(`SETTINGS LIST: ${inp[r.rows.listInput]}`, r.rows.header.join(' | '), sourcesTSV(r).replace(/\t/g, ' | '), '', `${r.lists2.label} ${inp[r.lists2.listInput]}`, 'Columns: ' + r.lists2.cols.join(', '), '');
   }
   L.push('CARDS AND FIELDS');
   allNodes(r.nodes).forEach(n => {
@@ -258,7 +259,7 @@ function coachHTML(r, st, i, inp, compact = false) {
 
 function renderScreen(r, st, inp) {
   const site = inp.site || 'your site';
-  if (st.screen === 'designer') return renderDesigner(r, inp, { show: st.show, sel: st.sel, panel: st.panel, search: st.search, pick: st.pick, pickConn: st.pickConn, guided: true, flowName: r.custom ? r.name : r.name + ' – Master' });
+  if (st.screen === 'designer') return renderDesigner(r, inp, { show: st.show, sel: st.sel, panel: st.panel, search: st.search, pick: st.pick, pickConn: st.pickConn, guided: true, flowName: r.flowName || r.name });
   if (st.screen === 'sp') {
     let body = '';
     if (st.sp === 'newlist') body = `<div style="display:flex;gap:10px"><span class="btn pri" data-sp="new">+ New</span><span class="btn">Page</span><span class="btn">Site contents</span></div>
@@ -276,7 +277,7 @@ function renderScreen(r, st, inp) {
   }
   if (st.screen === 'dlg') {
     return `<div class="fake"><div class="topbar" style="background:var(--pa)">▦ Power Automate</div><div class="body" style="background:rgba(0,0,0,.25)"><div class="dlg" data-dlg="form"><b style="font-size:16px">Build a cloud flow</b>
-      <div class="f"><label>Flow name</label><div class="v2">${esc(r.custom ? r.name : r.name + ' – Master')}</div></div><div class="f"><label>Starting / Repeat every</label><div class="v2">1 · Day</div></div>
+      <div class="f"><label>Flow name</label><div class="v2">${esc(r.flowName || r.name)}</div></div><div class="f"><label>Starting / Repeat every</label><div class="v2">1 · Day</div></div>
       <div style="text-align:right"><span class="btn">Skip</span> <span class="btn pri">Create</span></div></div></div></div>`;
   }
   return `<div class="fake"><div class="topbar" style="background:var(--pa)">▦ Power Automate · Run history</div><div class="body runs"><table><tr><th>Start</th><th>Duration</th><th>Status</th></tr>
@@ -396,7 +397,7 @@ function pageOffice() {
   ${card(['Outlook', 'Teams', 'Excel'], '2 · Outlook groups from the manning roster (no admin rights)', `<ul>
     <li>Flows can add/remove members of a <b>Microsoft 365 group you own</b> (Office 365 Groups connector: Add member / Remove member / List group members). ${docLink('groups')}</li>
     <li>They <b>cannot</b> edit classic distribution lists or mail-enabled security groups. Those need Exchange admin.</li>
-    <li>Pattern: Master Roster (from Roster Merge) → compare to List group members → add missing, remove departed. Build with <b>② Build a sentence</b>: WHEN schedule · GET items from Master Roster · THEN Add member to group.</li>
+    <li><b>Build it:</b> <a href="#/wizard" data-recipe-link="groupsync">Outlook Group Sync recipe</a>: Master Roster → compare to group members → report, add gains, safely remove losses.</li>
     <li>Get the group owner role on your section's Team. The Team <i>is</i> a Microsoft 365 group.</li></ul>`)}
   ${card(['OneNote', 'PowerPoint', 'Word'], '3 · Training meeting slides from OneNote + FRAGORDs', `<ul>
     <li>No standard connector edits PowerPoint files. The free path is <b>one source of truth</b>: a “Training Events” SharePoint list (built from the FRAGORD + schedule table your GenAI produces).</li>
