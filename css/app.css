@@ -302,3 +302,6 @@ details.alt summary{color:var(--pa);cursor:pointer}
 .att-h{display:flex;gap:6px;align-items:center;margin-bottom:6px}.att-h>span{flex:1;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .att-img canvas{max-width:100%;max-height:420px;cursor:crosshair;display:block;border:1px solid var(--line);touch-action:none}
 .ta.att-txt{min-height:90px;font-size:12px}
+.paste-box{min-height:54px;border:2px dashed #b5b5b5;border-radius:8px;padding:8px 10px;margin-top:8px;background:#fff;font-size:12px;overflow:hidden;max-height:80px}
+.paste-box:empty::before{content:attr(data-ph);color:var(--muted)}
+.on-map select{width:100%}.on-map td{vertical-align:top}

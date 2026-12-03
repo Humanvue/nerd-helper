@@ -10,7 +10,8 @@ export function resolve(tpl, inputs, labels = {}) {
   if (!vars.length) return { text: s, state: 'auto' };
   let missing = false, allAuto = true;
   const text = s.replace(/\{\{(\w+)\}\}/g, (_, k) => {
-    const v = (inputs[k] ?? '').toString().trim();
+    let v = (inputs[k] ?? '').toString().trim();
+    if (v.includes('{{')) v = v.replace(/\{\{(\w+)\}\}/g, (m, k2) => (inputs[k2] ?? '').toString().trim() || m);
     if (!v) { missing = true; return `‹${labels[k] || k}›`; }
     if (!(inputs.__auto && inputs.__auto.has(k))) allAuto = false;
     return v;

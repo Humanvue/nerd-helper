@@ -145,3 +145,46 @@ export function loadImage(file, max = 1600) {
     img.src = URL.createObjectURL(file);
   });
 }
+
+/* ---------- table headers only (for matching an existing OneNote page layout) ---------- */
+const cellText = (row, cellTag, textTag) => byTag(row, cellTag).map(c => byTag(c, textTag).map(t => t.textContent).join('').trim());
+const clean = arr => arr.map(h => h.replace(/\s+/g, ' ').trim());
+// Header row of every table in an HTML string (clipboard paste from OneNote, .htm export).
+export function tablesFromHtml(html) {
+  const d = new DOMParser().parseFromString(html, 'text/html');
+  return [...d.querySelectorAll('table')].map((t, i) => {
+    const r = t.querySelector('tr'); return { name: `Table ${i + 1}`, headers: clean(r ? [...r.children].map(c => c.textContent) : []) };
+  }).filter(t => t.headers.some(Boolean));
+}
+// Returns [{ name, headers }] or throws with a helpful message.
+export async function extractTables(file, kind) {
+  const n = file.name.toLowerCase();
+  if (n.endsWith('.one') || n.endsWith('.onepkg')) throw new Error('OneNote files cannot be read in a browser. In OneNote, copy the table and paste it in the box below, or export the page as Word (.docx).');
+  if (/\.(html?|mht)$/.test(n)) {
+    let t = await file.text();
+    if (n.endsWith('.mht')) t = t.replace(/=\r?\n/g, '').replace(/=([0-9A-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+    return tablesFromHtml(t);
+  }
+  if (kind === 'text') {
+    const first = (await file.text()).replace(/^﻿/, '').split(/\r?\n/)[0] || '';
+    return [{ name: file.name, headers: clean(first.split(first.includes('\t') ? '\t' : first.includes('|') ? '|' : ',').map(h => h.replace(/^"|"$/g, ''))).filter(Boolean) }];
+  }
+  const buf = await file.arrayBuffer();
+  if (kind === 'docx') {
+    const f = await unzip(buf, x => x === 'word/document.xml');
+    return byTag(xml(f['word/document.xml'] || ''), 'w:tbl').map((t, i) => ({ name: `Table ${i + 1}`, headers: clean(cellText(byTag(t, 'w:tr')[0], 'w:tc', 'w:t')) }));
+  }
+  if (kind === 'pptx') {
+    const f = await unzip(buf, x => /^ppt\/slides\/slide\d+\.xml$/.test(x)); const out = [];
+    Object.keys(f).sort((a, b) => num(a) - num(b)).forEach((k, s) => byTag(xml(f[k]), 'a:tbl').forEach((t, i) => out.push({ name: `Slide ${s + 1} table ${i + 1}`, headers: clean(cellText(byTag(t, 'a:tr')[0], 'a:tc', 'a:t')) })));
+    return out;
+  }
+  if (kind === 'xlsx') {
+    const text = await readXlsx(buf), out = [];
+    text.split('\n').forEach(l => { const m = /^Excel table "(.*)" \(.*\) columns: (.*)$/.exec(l); if (m) out.push({ name: `Excel table ${m[1]}`, headers: m[2].split(', ') }); });
+    if (!out.length) text.split('\n\n').forEach(b => { const ls = b.split('\n'); if (ls[1]) out.push({ name: ls[0].replace(' (first rows):', ''), headers: ls[1].split(' | ') }); });
+    return out;
+  }
+  if (kind === 'pdf') throw new Error('PDFs do not keep table structure. Export the page as Word (.docx), or copy the table in OneNote and paste it below.');
+  throw new Error('Use Word (.docx), Excel, PowerPoint, CSV, an .mht/.htm export, or paste the table.');
+}

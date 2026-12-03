@@ -3,7 +3,7 @@ import { DOCS, PORTAL, CATALOG, AVAIL, GLOSSARY } from './catalog.js';
 import { RECIPES, getRecipe, LB_VIEW_JSON } from './recipes.js';
 import { ERRORS, matchErrors } from './errors.js';
 import { esc, fmt, resolve, renderDesigner, renderLegend, drawDeps, docLink, allNodes } from './designer.js';
-import { kindOf, extractText, loadImage } from './attach.js';
+import { kindOf, extractText, loadImage, extractTables, tablesFromHtml } from './attach.js';
 import { emptySentence, renderSentence, matchPlain, sentenceMissing, sentenceToRecipe } from './builder.js';
 
 /* ---------------- state ---------------- */
@@ -515,7 +515,59 @@ function pageOffice() {
   </div></div>`;
 }
 
-/* ================= ONENOTE (v2) ================= */
+/* ================= ONENOTE ================= */
+// "Match my existing page": read ONLY the header row of a table and map it to workbook columns.
+let ONT = { tables: [], pick: 0, map: [], err: '' };
+const ON_FIELDS = [
+  ['date', 'Date (from start)', "formatDateTime(item()?['{{colStart}}'], 'ddd dd MMM')"],
+  ['time', 'Time (start–end)', "concat(formatDateTime(item()?['{{colStart}}'], 'HHmm'), '–', formatDateTime(item()?['{{colEnd}}'], 'HHmm'))"],
+  ['start', 'Start time', "formatDateTime(item()?['{{colStart}}'], 'HHmm')"],
+  ['end', 'End time', "formatDateTime(item()?['{{colEnd}}'], 'HHmm')"],
+  ['event', 'Event', "item()?['{{colTitle}}']"], ['loc', 'Location', "item()?['{{colLoc}}']"], ['oic', 'OIC / POC', "item()?['{{colOIC}}']"],
+  ['uni', 'Uniform', "item()?['{{colUniform}}']"], ['aud', 'Audience', "item()?['{{colAud}}']"], ['status', 'Status', "item()?['{{colStatus}}']"],
+  ['same', 'Workbook column with this name', null], ['blank', 'Leave blank (fill in by hand)', "''"],
+];
+function guessField(h) {
+  const x = h.toLowerCase();
+  if (/start/.test(x) && /time/.test(x)) return 'start';
+  if (/(end|finish|stop)/.test(x) && /time/.test(x)) return 'end';
+  if (/date|day|\bwhen\b/.test(x)) return 'date';
+  if (/time|hours?|\bhrs?\b/.test(x)) return 'time';
+  if (/event|training|activity|task|subject|title|description|\bwhat\b/.test(x)) return 'event';
+  if (/location|where|place|range|site|room|\bloc\b/.test(x)) return 'loc';
+  if (/oic|poc|lead|responsible|instructor|\bopr\b/.test(x)) return 'oic';
+  if (/uniform|attire|dress|packing/.test(x)) return 'uni';
+  if (/audience|\bwho\b|participants|attendees|unit|section|platoon|\bpax\b|personnel/.test(x)) return 'aud';
+  if (/status/.test(x)) return 'status';
+  return h.trim() ? 'same' : 'blank';
+}
+function setTables(t) {
+  ONT = { tables: t.filter(x => x.headers.some(Boolean)), pick: 0, map: [], err: '' };
+  if (!ONT.tables.length) ONT.err = 'No table found. Make sure the page has a table with a header row.';
+  pickTable(0);
+}
+function pickTable(i) { ONT.pick = i; const t = ONT.tables[i]; ONT.map = t ? t.headers.map(h => ({ h, f: guessField(h) })) : []; }
+function matchCols() {
+  return ONT.map.filter(m => m.h).map(m => `${m.h.replace(/[=·]/g, '-')} = ${m.f === 'same' ? `item()?['${m.h.replace(/'/g, "''")}']` : ON_FIELDS.find(f => f[0] === m.f)[2]}`).join(' · ');
+}
+function matchCard() {
+  const t = ONT.tables[ONT.pick];
+  return `<div class="card" style="margin-top:16px" id="onmatch"><h3 style="margin-top:0">Match my existing page <span class="small muted">(🟩 for the Monthly Training Plan Page)</span></h3>
+  <p class="small">Give it your current training-plan page and the flow builds new pages with <b>the same columns in the same order</b>. Only the header row of the table is read, in this browser tab. Nothing is saved or sent.</p>
+  <div class="grid2"><div>
+    <div class="drop att" id="ondrop"><div>📎 <b>Add a document</b>: drop here or <label class="btn sm"><input type="file" id="onfile" hidden accept=".docx,.xlsx,.xlsm,.pptx,.csv,.tsv,.txt,.htm,.html,.mht,.one,.pdf">choose a file</label>
+      <br><span class="small muted">OneNote desktop: <b>File → Export → Page → Word (.docx)</b>. Also Word, Excel, PowerPoint, CSV, .mht.</span></div></div>
+    <div class="paste-box" id="onpaste" contenteditable="true" data-ph="…or copy the table in OneNote (select it → Ctrl+C) and paste it here (Ctrl+V). Works in OneNote for the web."></div>
+    ${ONT.err ? `<div class="note bad">${esc(ONT.err)}</div>` : ''}
+  </div><div>${t ? `
+    ${ONT.tables.length > 1 ? `<label class="small">Table <select id="onpick">${ONT.tables.map((x, i) => `<option value="${i}" ${i === ONT.pick ? 'selected' : ''}>${esc(x.name)}: ${esc(x.headers.slice(0, 4).join(', '))}…</option>`).join('')}</select></label>` : `<div class="small muted">${esc(t.name)}</div>`}
+    <table class="lg on-map"><tr><th>Your column</th><th>Fill it from</th></tr>${ONT.map.map((m, i) => m.h ? `<tr><td><b>${esc(m.h)}</b></td><td><select data-onmap="${i}" class="${m.f === 'same' || m.f === 'blank' ? 'st-req' : 'st-auto'}">${ON_FIELDS.map(([id, l]) => `<option value="${id}" ${id === m.f ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      ${m.f === 'same' ? `<div class="small muted">Needs a workbook column named “${esc(m.h)}”.</div>` : ''}</td></tr>` : '').join('')}</table>
+    <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap"><button class="btn pri sm" data-act="onuse">Use in the Training Plan recipe →</button><button class="btn sm" data-act="oncopy">📋 Copy columns</button><button class="btn sm" data-act="onclear">Clear</button></div>`
+    : '<div class="card small muted">Your columns appear here.</div>'}</div></div></div>`;
+}
+function renderMatch() { const el = $('#onmatch'); if (!el) return; const d = document.createElement('div'); d.innerHTML = matchCard(); el.replaceWith(d.firstElementChild); }
+
 function pageOneNote() {
   app().innerHTML = `<div class="page"><h1>OneNote</h1><p class="lead">Your setup: one page per month, with sub-pages holding the training plan.</p>
   <div class="grid2"><div class="card"><h3 style="margin-top:0">What a flow can do with OneNote (standard connector)</h3><ul class="small">
@@ -523,6 +575,7 @@ function pageOneNote() {
     <li>⚠ Reading tables back out of HTML is fragile. Formatting changes break it.</li><li>❌ Editing an existing table in place isn't reliable.</li></ul><p class="small">📘 ${docLink('onenote')}</p></div>
   <div class="card"><h3 style="margin-top:0">Recommended direction: Write, don't read</h3><p class="small">Keep events in a <b>Training Events</b> SharePoint list (the source of truth). A monthly flow <b>generates</b> that month's OneNote page and sub-page (training plan table, plus gains/losses/promotions from the Master Roster). OneNote becomes the readable notebook. The list is what flows trust.</p>
   <p class="small"><b>Decide later:</b> if you must keep authoring in OneNote, v2 can add a “read” flow for one tightly formatted table per sub-page.</p></div></div>
+  ${matchCard()}
   <div class="note info">✅ Ready: <a href="#/wizard" data-recipe-link="onenote">Monthly Personnel Page recipe</a> writes last month’s gains, losses and promotions to your training plan notebook on the 1st. </div>
   <div class="note info">✅ Ready: <a href="#/wizard" data-recipe-link="trainplan">Monthly Training Plan Page recipe</a> writes next month's training events from the master training workbook to the same notebook on the 20th, so the plan is out early.</div></div>`;
 }
@@ -683,6 +736,13 @@ document.addEventListener('click', async e => {
       } else if (imgs.length && !docs && !S.plain.trim()) return toast('Pictures need Mode B (AI). Or type a description.');
       S.sentence = s || matchPlain([S.plain, docs].filter(Boolean).join('\n')); S.newTab = 'sentence'; save(); return route();
     }
+    case 'onuse': {
+      const r = getRecipe('trainplan'); rdata(r).inputs.planCols = matchCols();
+      S.recipeId = 'trainplan'; S.view = 'preview'; S.wzStep = 0; S.sel = 'tbl'; save(); toast('Columns set ✓');
+      location.hash = '#/wizard'; return route();
+    }
+    case 'oncopy': return copy(matchCols().split(' · ').join('\n'));
+    case 'onclear': ONT = { tables: [], pick: 0, map: [], err: '' }; return renderMatch();
     case 'attrm': atts().splice(+d.i, 1); return renderAtt();
     case 'attundo': { const a = atts()[+d.i]; a.rects.pop(); return drawAtt(); }
     case 'undo': redactRects.pop(); return drawRedact();
@@ -715,6 +775,9 @@ document.addEventListener('input', e => {
 });
 
 document.addEventListener('change', e => {
+  if (e.target.id === 'onfile' && e.target.files[0]) { const f = e.target.files[0]; e.target.value = ''; extractTables(f, kindOf(f)).then(setTables, er => { ONT = { tables: [], pick: 0, map: [], err: er.message }; }).then(renderMatch); return; }
+  if (e.target.id === 'onpick') { pickTable(+e.target.value); return renderMatch(); }
+  if (e.target.dataset.onmap !== undefined) { ONT.map[+e.target.dataset.onmap].f = e.target.value; return renderMatch(); }
   if (e.target.id === 'attfile') { addFiles([...e.target.files]); e.target.value = ''; return; }
   if (e.target.id !== 'lbfile' || !e.target.files[0]) return;
   const f = e.target.files[0], rd = new FileReader();
@@ -723,12 +786,19 @@ document.addEventListener('change', e => {
 });
 
 document.addEventListener('paste', e => {
+  if (e.target.closest && e.target.closest('#onpaste')) {
+    e.preventDefault(); const html = e.clipboardData.getData('text/html'), txt = e.clipboardData.getData('text/plain');
+    let t = html ? tablesFromHtml(html) : [];
+    if (!t.length && txt) { const first = txt.split(/\r?\n/)[0]; t = [{ name: 'Pasted', headers: first.split(first.includes('\t') ? '\t' : ',').map(x => x.trim()) }]; }
+    setTables(t); return renderMatch();
+  }
   if (!$('#attdrop') || onErrors() || /INPUT|TEXTAREA/.test(document.activeElement.tagName) && !e.clipboardData.files.length) return;
   const files = [...e.clipboardData.files]; if (!files.length) return;
   e.preventDefault(); addFiles(files);
 });
-document.addEventListener('dragover', e => { const z = e.target.closest && e.target.closest('#attdrop'); if (z) { e.preventDefault(); z.classList.add('over'); } });
-document.addEventListener('dragleave', e => { const z = e.target.closest && e.target.closest('#attdrop'); if (z) z.classList.remove('over'); });
+document.addEventListener('dragover', e => { const z = e.target.closest && e.target.closest('#attdrop, #ondrop'); if (z) { e.preventDefault(); z.classList.add('over'); } });
+document.addEventListener('dragleave', e => { const z = e.target.closest && e.target.closest('#attdrop, #ondrop'); if (z) z.classList.remove('over'); });
+document.addEventListener('drop', e => { const o = e.target.closest && e.target.closest('#ondrop'); if (o) { e.preventDefault(); o.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) extractTables(f, kindOf(f)).then(setTables, er => { ONT = { tables: [], pick: 0, map: [], err: er.message }; }).then(renderMatch); return; } });
 document.addEventListener('drop', e => { const z = e.target.closest && e.target.closest('#attdrop'); if (!z) return; e.preventDefault(); z.classList.remove('over'); addFiles([...e.dataTransfer.files]); });
 
 document.addEventListener('keydown', e => {

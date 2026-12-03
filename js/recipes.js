@@ -1106,6 +1106,7 @@ function trainingPlanRecipe() {
     { id: 'colUniform', label: 'Column: uniform', def: 'Uniform' },
     { id: 'colAud', label: 'Column: audience', def: 'Audience' },
     { id: 'colStatus', label: 'Column: status (Cancelled rows are left off)', def: 'Status' },
+    { id: 'planCols', label: 'Page table columns (Header = value · Header = value)', def: cols, help: 'To copy the layout of your current OneNote page, use the OneNote page → “Match my existing page”.' },
     { id: 'tz', label: 'Time zone', def: 'Eastern Standard Time', type: 'select',
       options: [['Eastern Standard Time', 'Eastern'], ['Central Standard Time', 'Central'], ['Mountain Standard Time', 'Mountain'], ['US Mountain Standard Time', 'Arizona'], ['Pacific Standard Time', 'Pacific'], ['Alaskan Standard Time', 'Alaska'], ['Hawaiian Standard Time', 'Hawaii'], ['W. Europe Standard Time', 'Germany / Italy'], ['Korea Standard Time', 'Korea'], ['Tokyo Standard Time', 'Japan']] },
     { id: 'ahead', label: 'Which month goes on the page', def: '1', type: 'select', options: [['1', 'Next month (publish ahead)'], ['0', 'This month']] },
@@ -1138,7 +1139,7 @@ function trainingPlanRecipe() {
         { id: 'cond', label: 'Condition (Edit in advanced mode)', req: true, kind: 'auto', v: evC, expr: true, why: 'Starts in the plan month and is not Cancelled. Blank dates are skipped, not errors.' }] },
     { id: 'tbl', title: 'Plan table', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'dataOps', search: 'Create HTML table',
       fields: [{ id: 'from', label: 'From', req: true, kind: 'auto', v: "body('Month_events')", expr: true },
-        { id: 'cols', label: 'Columns: Custom', kind: 'auto', v: cols }] },
+        { id: 'cols', label: 'Columns: Custom', kind: 'user', v: '{{planCols}}', why: 'Each “Header = value” is one row in Custom columns: header on the left, value with fx on the right.' }] },
     { id: 'html', title: 'Page HTML', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'onenote', search: 'Compose',
       fields: [{ id: 'in', label: 'Inputs', req: true, kind: 'auto', v: html, why: 'The <title> becomes the page title.' }] },
     { id: 'pg', title: 'Get section pages', rename: true, ic: 'on', g: 'N', conn: 'OneNote (Business)', doc: 'onenote', search: 'Get pages for a specific section',
@@ -1191,8 +1192,8 @@ function trainingPlanRecipe() {
     do: ['**Filter array** → rename [[v:Month events]] → From [[v:' + "outputs('List_training_events')?['body/value']" + ']]', `Edit in advanced mode: [[v:${evC}]]`] });
 
   add({ ch: 4, screen: 'designer', show: upTo('tbl'), sel: 'tbl', panel: 'params', target: '[data-node="tbl"]', title: 'Make the table',
-    do: ['**Create HTML table** → rename [[v:Plan table]] → From [[v:' + "body('Month_events')" + ']]', 'Columns: **Custom**. Add each header and value from the Preview tab (Date, Time, Event, Location, OIC, Uniform, Audience, Status)'],
-    alt: 'Don’t need a column? Leave it out. Want “Source para” from the FRAGORD? Add it the same way.' });
+    do: ['**Create HTML table** → rename [[v:Plan table]] → From [[v:' + "body('Month_events')" + ']]', 'Columns: **Custom**. Add each header and value from the Preview tab, in order'],
+    alt: 'Want it to look like your current page? OneNote page → **Match my existing page** sets these columns for you.' });
   add({ ch: 4, screen: 'designer', show: upTo('html'), sel: 'html', panel: 'params', target: '[data-field="html.in"]', title: 'Assemble the page',
     do: ['**Compose** → rename [[v:Page HTML]]', `Paste into Inputs: [[v:${html}]]`], alt: 'An @{…} part stayed plain text? Re-add it with the fx box.' });
 
