@@ -323,21 +323,37 @@ function renderWizardForm(r, step) {
       <button class="btn" data-act="addsrc">${r.rows.add}</button>${next}`;
   }
   // Review & export
-  const miss = missingCount(r);
+  const miss = missingCount(r), inp = effInputs(r);
   let h = `<div class="card">${miss ? `<div class="note bad">🔴 ${miss} required value(s) still empty. Red fields on the earlier steps.</div>` : '<div class="note info">✅ Everything required is filled in.</div>'}`;
-  if (r.srcFields) {
-    const inp = effInputs(r);
-    h += `<p class="small"><b>1.</b> Rows for your <b>${esc(inp[r.rows.listInput])}</b> list (paste in grid view):</p>
-      <button class="btn sm pri" data-act="copyrows">📋 Copy rows for grid view</button>
-      <p class="small" style="margin-top:12px"><b>2.</b> ${esc(r.lists2.label)} <b>${esc(inp[r.lists2.listInput])}</b></p>
-      <div class="small mono" style="background:#f6f8f6;padding:6px;border-radius:6px">${esc(r.lists2.cols.join(', '))}</div>
-      <p class="small" style="margin-top:12px"><b>3.</b> Then follow the <b>Guided Build</b> (top right) or the callout table below.</p>`;
+  // 1. Prep that import can't do for you (SharePoint lists, workbook)
+  let prep = '';
+  if (r.srcFields) prep += `<p class="small">Rows for your <b>${esc(inp[r.rows.listInput])}</b> list (paste in grid view):</p>
+      <button class="btn sm" data-act="copyrows">📋 Copy rows for grid view</button>`;
+  if (r.lists2) prep += `<p class="small" style="margin-top:8px">${esc(r.lists2.label)} <b>${esc(inp[r.lists2.listInput])}</b></p><div class="small mono" style="background:#f6f8f6;padding:6px;border-radius:6px">${esc(r.lists2.cols.join(', '))}</div>`;
+  h += `<h4 class="rx-h">1 · Prep (import can’t do this part)</h4>${prep}
+    <p class="small">Do Guided Build chapter 1, <b>${esc(r.chapters[0])}</b>: it sets up the lists/workbook the flow reads and writes.
+    <button class="btn sm" data-act="guidedat" data-step="0">Open chapter 1 →</button></p>`;
+  // 2. Import the flow (recommended) — built-in recipes only
+  PKG = RECIPES.includes(r) ? flowPackage(r, inp) : null;
+  const testAt = r.steps.findIndex(x => /^test/i.test(r.chapters[x.ch] || ''));
+  if (PKG) {
+    const tzFix = (r.nodes[0].fields || []).some(f => f.id === 'hours') && !(r.nodes[0].fields || []).some(f => f.id === 'tz');
+    const fixes = [...groupNotes(PKG.notes), ...(tzFix ? ['Recurrence: set Time zone (the hour is read as UTC).'] : [])];
+    h += `<h4 class="rx-h">2 · ⭐ Import the flow (recommended)</h4>
+    ${PKG.missing.length ? `<div class="small" style="color:#d92d2d">🔴 Fill in first: ${esc(PKG.missing.join(', '))}</div>` : ''}
+    <button class="btn pri" data-pkg="1" ${PKG.missing.length ? 'disabled' : ''}>⬇️ Download flow package (.zip)</button>
+    <ol class="small rx-ol">
+      <li><a href="https://make.powerautomate.appsplatform.us" target="_blank" rel="noopener">Power Automate (DoD)</a> → <b>My flows</b> → <b>Import</b> → <b>Import Package (Legacy)</b> → <b>Upload</b> the .zip.</li>
+      <li><b>Import setup</b> → <b>Create as new</b>. Each connection under <b>Related resources</b> → <b>Select during import</b> → pick yours → <b>Save</b>.</li>
+      <li><b>Import</b> → <b>Open flow</b>${fixes.length ? `, then fix:<ul class="clip-notes">${fixes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : '.'}</li>
+      <li><b>Save</b> → <b>Flow checker</b>.</li></ol>
+    ${testAt >= 0 ? `<h4 class="rx-h">3 · Test</h4><button class="btn sm rx-wrap" data-act="guidedat" data-step="${testAt}" title="${esc(r.chapters[r.steps[testAt].ch])}">Imported it → go to the Test steps</button>` : ''}
+    <h4 class="rx-h muted">Or build it by hand</h4>
+    <p class="small">If import is blocked or errors: <button class="btn sm" data-act="guidedat" data-step="${r.steps.findIndex(x => /^create the flow$/i.test(r.chapters[x.ch] || ''))}">Guided Build, step by step</button> <button class="btn sm" data-act="sheet">⬇ Build sheet (text checklist)</button></p>`;
   } else {
-    if (r.lists2) h += `<p class="small"><b>1.</b> ${esc(r.lists2.label)} <b>${esc(effInputs(r)[r.lists2.listInput])}</b></p><div class="small mono" style="background:#f6f8f6;padding:6px;border-radius:6px">${esc(r.lists2.cols.join(', '))}</div>`;
-    h += `<p class="small" style="margin-top:12px">Follow the <b>Guided Build</b> or the callout table below.</p>`;
+    h += `<h4 class="rx-h">2 · Build the flow</h4><p class="small">Follow the <b>Guided Build</b> or the callout table below.</p><button class="btn sm" data-act="sheet">⬇ Download build sheet</button>`;
   }
-  h += `<button class="btn sm" data-act="sheet" style="margin-top:8px">⬇ Download build sheet</button>${next}</div>`;
-  return h;
+  return h + `${next}</div>`;
 }
 
 function sourcesTSV(r) {
@@ -1120,6 +1136,7 @@ document.addEventListener('click', async e => {
     case 'lbclear': LB = null; $('#lbpaste').value = ''; $('#lbfile').value = ''; $('#lberr').innerHTML = ''; return lbRender();
     case 'lbprint': if (!LB) return toast('Load a chart first'); return window.print();
     case 'sheet': { const b = new Blob([buildSheet(r)], { type: 'text/plain' }); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = r.name.replace(/\W+/g, '-') + '-build-sheet.txt'; a.click(); return; }
+    case 'guidedat': S.view = 'guided'; S.gstep = Math.max(0, +t.dataset.step || 0); S.sel = null; save(); return route();
     case 'resetsb': S.sentence = emptySentence(); save(); return route();
     case 'genflow': { S.recipeId = 'custom'; S.view = 'preview'; S.wzStep = 0; S.gstep = 0; S.sel = null; delete S.data.custom;
       const f = found(), r = sentenceToRecipe(S.sentence), filled = foundAnything(f) ? autoFill(r.inputs, rdata(r).inputs, f) : [];

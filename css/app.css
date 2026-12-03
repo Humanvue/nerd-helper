@@ -327,3 +327,6 @@ details.alt summary{color:var(--pa);cursor:pointer}
 .shortcut summary { cursor: pointer; }
 .shortcut ol { margin: 6px 0 6px 18px; padding: 0; }
 @media print { .shortcut { display: none; } }
+.rx-h { margin: 14px 0 6px; font-size: 14px; }
+.rx-ol { margin: 8px 0 4px 18px; padding: 0; }
+#wzform .btn { white-space: normal; text-align: left; max-width: 100%; }
