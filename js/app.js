@@ -476,10 +476,107 @@ async function sendAI() {
   } catch (e) { out.innerHTML = `<div class="note bad">AI is not reachable (${esc(e.message)}). Is the Workers AI binding set up? See README. Mode A still works offline.</div>`; }
 }
 
+/* ================= OFFICE TOOLKIT: "What can I automate with this file?" ================= */
+// Reads ONLY table names and column headers, in the browser. Memory only.
+let OTK = [];
+const nh = h => String(h || '').toLowerCase().replace(/[^a-z0-9#]/g, '');
+const KINDS = {
+  roster: { label: 'Roster', fields: [['DODID', /^(dodid|edipi|dodidnumber|dodidno|dodnumber)$/], ['LastName', /^(last|lastname|lname|surname)$/], ['FirstName', /^(first|firstname|fname|givenname)$/],
+    ['Rank', /^(rank|rnk|grade|paygrade|rankgrade)$/], ['Section', /section|platoon|^plt$|squad|office|^unit$|^dept/], ['Email', /e?mail/], ['IPPSAID', /ipps|employeeid|empid/], ['GCSSID', /gcss/]],
+    need: m => m.LastName && m.FirstName },
+  tasking: { label: 'Tasking tracker', fields: [['TaskingNo', /^(taskingno|taskno|tasking#|task#|tasknumber|taskingnumber|tasker|tasker#|no|#)$/], ['TaskName', /task|tasking|subject|description|action|title|requirement/],
+    ['Suspense', /suspense|due|deadline/], ['AssignedTo', /poc|assigned|owner|responsible|opr|email/], ['Status', /status/], ['Section', /section|platoon|office|staff/], ['DocLink', /link|url|document|reference|^ref$/]],
+    need: m => m.Suspense && m.TaskName },
+  training: { label: 'Training schedule', fields: [['colId', /^(eventid|id|uid|eventno|event#)$/], ['colTitle', /^(event|eventname|training|trainingevent|activity|title|subject)$/], ['colStart', /start|begin|^date$|^from$/], ['colEnd', /end|finish|stop|^to$/],
+    ['colLoc', /location|where|range|site|place|^loc$/], ['colOIC', /oic|poc|ncoic|lead|instructor/], ['colUniform', /uniform|attire|dress/], ['colStatus', /status/], ['colAud', /audience|^who$|participants|^unit$|section/], ['colAtt', /attendees|invite/]],
+    need: m => m.colStart && m.colTitle },
+  mtoe: { label: 'MTOE / TDA', fields: [['para', /^(para|paragraph)$/], ['line', /^(line|ln|lin|lineno)$/], ['title', /dutytitle|positiontitle|^title$|^position$/], ['grade', /^(grade|gr|grd)$/], ['auth', /^(auth|authorized|req|required)$/]],
+    need: m => (m.para || m.line) && m.title },
+  positions: { label: 'Positions list export', fields: [['Title', /^(title|position)$/], ['Level', /^level$/], ['PosID', /posid/], ['AuthGrade', /authgrade/], ['Occupant', /occupant/]],
+    need: m => m.Title && m.Level },
+};
+function mapHeaders(headers, kind) {
+  const used = new Set(), m = {};
+  KINDS[kind].fields.forEach(([f, re]) => { const i = headers.findIndex((h, k) => !used.has(k) && !/ssn|social/.test(nh(h)) && re.test(nh(h))); if (i >= 0) { used.add(i); m[f] = headers[i]; } });
+  return m;
+}
+function classify(t) {
+  const res = Object.keys(KINDS).map(k => { const m = mapHeaders(t.headers, k); return { k, m, ok: !!KINDS[k].need(m), n: Object.keys(m).length }; })
+    .filter(r => r.ok).sort((a, b) => b.n - a.n);
+  return { ...t, ssn: t.headers.some(h => /ssn|social/.test(nh(h))), fits: res };
+}
+async function otkHeaders(f) {
+  const kind = kindOf(f);
+  let tables = [];
+  try { tables = await extractTables(f, kind); } catch (e) { if (kind !== 'xlsx') throw e; }
+  const isXlTable = tables.some(t => /^Excel table /.test(t.name));
+  if (kind === 'xlsx' && !isXlTable) { // no Excel table: find the header row in the biggest sheet
+    const rows = await extractRows(f, kind);
+    let best = 0, hi = 0; rows.slice(0, 20).forEach((r, i) => { const n = Object.keys(KINDS).reduce((a, k) => a + Object.keys(mapHeaders(r, k)).length, 0); if (n > best) { best = n; hi = i; } });
+    tables = rows.length ? [{ name: 'Sheet (no Excel table yet)', headers: rows[hi].filter(Boolean), noTable: true }] : [];
+  }
+  return tables.map(t => ({ ...t, xlName: (/^Excel table (.*)$/.exec(t.name) || [])[1] || '' })).filter(t => t.headers.length);
+}
+async function otkAdd(files) {
+  if (OTK.length + files.length > 8) toast('8 files max: the rest were skipped');
+  for (const f of files.slice(0, Math.max(0, 8 - OTK.length))) {
+    const item = { file: f, name: f.name, tables: [], err: '' };
+    try { item.tables = (await otkHeaders(f)).map(classify); if (!item.tables.length) item.err = 'No table with column headers found.'; }
+    catch (e) { item.err = kindOf(f) === 'pdf' ? 'PDFs do not keep columns. Use the Excel or Word version of this file.' : e.message; }
+    OTK.push(item);
+  }
+  otkRender();
+}
+const FIT_ACTIONS = {
+  roster: [['roster', 'Roster Merge: add as a source']],
+  tasking: [['tasking', 'Tasking Tracker: add as a source']],
+  training: [['calsync', 'Training Calendar Sync'], ['trainplan', 'Training Plan Page'], ['onenote-match', 'Match my OneNote page']],
+  mtoe: [['mtoe', 'Line & Block: build Positions from this MTOE']],
+  positions: [['lbchart', 'Line & Block: draw the chart']],
+};
+function otkCard() {
+  return `<div class="card" id="otk" style="margin-bottom:16px"><h3 style="margin-top:0">📎 What can I automate with this file?</h3>
+  <p class="small">Drop in a roster, tasking tracker, training workbook, MTOE/TDA or Positions export. It reads <b>only table names and column headers</b>, in this browser tab, and tells you which recipe fits, with your column names already filled in. Nothing is saved or sent, and no data rows are kept.</p>
+  <div class="drop att" id="otkdrop"><div>📎 <b>Add files</b>: drop here or <label class="btn sm"><input type="file" id="otkfile" multiple hidden accept=".xlsx,.xlsm,.csv,.tsv,.txt,.docx,.pptx,.htm,.html,.mht,.pdf,.xls,.one">choose files</label>
+    <br><span class="small muted">Excel works best. Word/PowerPoint tables and CSV work too.</span></div></div>
+  <div id="otkout">${OTK.map((it, fi) => `<div class="att-item"><div class="att-h"><span>📄 <b>${esc(it.name)}</b></span><button class="btn sm" data-act="otkrm" data-i="${fi}">✕ Remove</button></div>
+    ${it.err ? `<div class="note bad">${esc(it.err)}</div>` : it.tables.map((t, ti) => `<div class="otk-t"><div class="small"><b>${esc(t.name)}</b>: ${t.headers.map(h => `<span class="tag">${esc(h)}</span>`).join(' ')}</div>
+      ${t.ssn ? '<div class="note bad">🔒 This table has an SSN column. It is never mapped or copied. Consider removing it from shared files.</div>' : ''}
+      ${t.noTable && t.fits.some(r => ['roster', 'tasking', 'training'].includes(r.k)) ? '<div class="note">No Excel table yet. In Excel, click in the data → <b>Ctrl+T</b> → Table Design → name it (e.g. tblRoster). Then flows can read it.</div>' : ''}
+      ${t.fits.length ? t.fits.slice(0, 2).map((r, ri) => `<div class="otk-fit"><div class="small">${ri ? 'Could also be' : '✅ Looks like'} ${r.k === 'mtoe' ? 'an' : 'a'} <b>${KINDS[r.k].label}</b>: ${Object.entries(r.m).map(([f, h]) => `${esc(f.replace(/^col/, ''))} ← “${esc(h)}”`).join(' · ')}</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">${FIT_ACTIONS[r.k].map(([a, l]) => `<button class="btn sm ${ri ? '' : 'pri'}" data-act="otkuse" data-a="${a}" data-f="${fi}" data-t="${ti}" data-k="${r.k}">${l} →</button>`).join('')}</div></div>`).join('')
+        : '<div class="small muted">No recipe matches these headers. Try <a href="#/wizard" data-act="otkplain">describing it in plain English</a> and attach the file there.</div>'}</div>`).join('')}</div>`).join('')}</div></div>`;
+}
+function otkRender() { const el = $('#otk'); if (!el) return; const d = document.createElement('div'); d.innerHTML = otkCard(); el.replaceWith(d.firstElementChild); }
+function otkUse(a, it, t, k) {
+  const m = (t.fits.find(r => r.k === k) || {}).m || {};
+  const base = it.name.replace(/\.\w+$/, '');
+  const go = (rid, step) => { S.recipeId = rid; S.view = 'preview'; S.wzStep = step; S.sel = null; save(); location.hash = '#/wizard'; route(); };
+  if (a === 'roster' || a === 'tasking') {
+    const r = getRecipe(a), d = rdata(r);
+    const src = { name: base.slice(0, 30), table: t.xlName };
+    Object.entries(m).forEach(([f, h]) => { src['map_' + f] = h; });
+    if (a === 'roster') src.idType = m.DODID ? 'DODID' : m.IPPSAID ? 'IPPSA' : m.GCSSID ? 'GCSS' : 'NAME';
+    const blank = d.sources.findIndex(x => !Object.values(x).some(Boolean));
+    if (blank >= 0) d.sources[blank] = src; else d.sources.push(src);
+    toast('Source added: pick the file path'); return go(a, 1);
+  }
+  if (a === 'calsync' || a === 'trainplan') {
+    const d = rdata(getRecipe(a)).inputs;
+    if (t.xlName) d.table = t.xlName;
+    Object.entries(m).forEach(([f, h]) => { d[f] = h; });
+    toast('Column names filled in'); return go(a, 0);
+  }
+  if (a === 'onenote-match') { setTables([{ name: t.name, headers: t.headers }]); location.hash = '#/onenote'; return route(); }
+  if (a === 'mtoe') { location.hash = '#/lineblock'; route(); return mtLoad(it.file); }
+  if (a === 'lbchart') { location.hash = '#/lineblock'; route(); return lbFile(it.file); }
+}
+
 /* ================= OFFICE TOOLKIT ================= */
 function pageOffice() {
   const card = (apps, title, body) => `<div class="card oc"><div class="apps">${apps.map(a => `<span class="tag">${a}</span>`).join('')}</div><h3>${title}</h3>${body}</div>`;
   app().innerHTML = `<div class="page"><h1>Office Toolkit</h1><p class="lead">Your biggest pain points, ranked, with what works on a standard Army 365 license. 🟩 Army / work.</p>
+  ${otkCard()}
   <div class="grid2">
   ${card(['Excel', 'SharePoint', 'Teams'], '1 · Compile taskings from many Excel files + drill down', `<ul>
     <li><b>Build it:</b> <a href="#/wizard" data-recipe-link="tasking">Tasking Tracker recipe</a> merges every section's tracker into one list.</li>
@@ -742,7 +839,7 @@ function pageLineBlock() {
       <br><span class="small muted">Excel works best. PDFs lose their columns, so open the PDF, copy the table into Excel, and save.</span></div></div>
     <div id="mterr"></div><div id="mtout"></div></div>
   <div class="card lb-card" style="margin-top:16px"><div id="lbout"></div></div></div>`;
-  lbRender();
+  lbRender(); mtRender();
 }
 
 /* ================= DOCS ================= */
@@ -817,6 +914,9 @@ document.addEventListener('click', async e => {
     }
     case 'oncopy': return copy(matchCols().split(' · ').join('\n'));
     case 'onclear': ONT = { tables: [], pick: 0, map: [], err: '' }; return renderMatch();
+    case 'otkplain': e.preventDefault(); S.recipeId = null; S.newTab = 'plain'; save(); location.hash = '#/wizard'; return route();
+    case 'otkrm': OTK.splice(+d.i, 1); return otkRender();
+    case 'otkuse': { const it = OTK[+d.f]; return otkUse(d.a, it, it.tables[+d.t], d.k); }
     case 'attrm': atts().splice(+d.i, 1); return renderAtt();
     case 'attundo': { const a = atts()[+d.i]; a.rects.pop(); return drawAtt(); }
     case 'undo': redactRects.pop(); return drawRedact();
@@ -854,6 +954,7 @@ document.addEventListener('change', e => {
   if (e.target.id === 'onpick') { pickTable(+e.target.value); return renderMatch(); }
   if (e.target.dataset.onmap !== undefined) { ONT.map[+e.target.dataset.onmap].f = e.target.value; return renderMatch(); }
   if (e.target.id === 'attfile') { addFiles([...e.target.files]); e.target.value = ''; return; }
+  if (e.target.id === 'otkfile') { otkAdd([...e.target.files]); e.target.value = ''; return; }
   if (e.target.id === 'mtfile' && e.target.files[0]) { mtLoad(e.target.files[0]); e.target.value = ''; return; }
   if (e.target.id !== 'lbfile' || !e.target.files[0]) return;
   lbFile(e.target.files[0]);
@@ -870,8 +971,9 @@ document.addEventListener('paste', e => {
   const files = [...e.clipboardData.files]; if (!files.length) return;
   e.preventDefault(); addFiles(files);
 });
-document.addEventListener('dragover', e => { const z = e.target.closest && e.target.closest('#attdrop, #ondrop, #mtdrop'); if (z) { e.preventDefault(); z.classList.add('over'); } });
-document.addEventListener('dragleave', e => { const z = e.target.closest && e.target.closest('#attdrop, #ondrop, #mtdrop'); if (z) z.classList.remove('over'); });
+document.addEventListener('dragover', e => { const z = e.target.closest && e.target.closest('#attdrop, #ondrop, #mtdrop, #otkdrop'); if (z) { e.preventDefault(); z.classList.add('over'); } });
+document.addEventListener('dragleave', e => { const z = e.target.closest && e.target.closest('#attdrop, #ondrop, #mtdrop, #otkdrop'); if (z) z.classList.remove('over'); });
+document.addEventListener('drop', e => { const o = e.target.closest && e.target.closest('#otkdrop'); if (o) { e.preventDefault(); o.classList.remove('over'); otkAdd([...e.dataTransfer.files]); } });
 document.addEventListener('drop', e => { const o = e.target.closest && e.target.closest('#mtdrop'); if (o) { e.preventDefault(); o.classList.remove('over'); if (e.dataTransfer.files[0]) mtLoad(e.dataTransfer.files[0]); } });
 document.addEventListener('drop', e => { const o = e.target.closest && e.target.closest('#ondrop'); if (o) { e.preventDefault(); o.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) extractTables(f, kindOf(f)).then(setTables, er => { ONT = { tables: [], pick: 0, map: [], err: er.message }; }).then(renderMatch); return; } });
 document.addEventListener('drop', e => { const z = e.target.closest && e.target.closest('#attdrop'); if (!z) return; e.preventDefault(); z.classList.remove('over'); addFiles([...e.dataTransfer.files]); });
