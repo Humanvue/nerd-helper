@@ -9,6 +9,9 @@ export function columnMap(src, keys) {
   return JSON.stringify(m);
 }
 
+// Number cards in canvas order (1, 2, 3 …)
+function numberNodes(nodes) { let nb = 0; const num = list => list.forEach(n => { n.badge = String(++nb); ['children', 'yes', 'no'].forEach(k => n[k] && num(n[k])); }); num(nodes); }
+
 // Expression helpers (built once so every recipe uses identical names)
 const SRC = "items('For_each_source')";
 const col = key => `item()?[coalesce(json(${SRC}?['ColumnMap'])?['${key}'],'_none_')]`;
@@ -18,7 +21,7 @@ const clean = key => `trim(string(${col(key)}))`;
 /* Generic "merge many Excel files into one SharePoint list" recipe     */
 /* ------------------------------------------------------------------ */
 function mergeRecipe(cfg) {
-  const { id, name, icon, summary, srcListDef, masterDef, keys, keyExpr, keyLabel, extraSelect = [], idChoice, drill } = cfg;
+  const { id, name, icon, summary, srcListDef, masterDef, keys, keyExpr, keyLabel, extraSelect = [], idChoice, drill, updExtra = [] } = cfg;
 
   const inputs = [
     { id: 'site', label: 'SharePoint / Teams site URL', req: true, ph: 'https://<tenant>.sharepoint-mil.us/sites/YourTeam', help: 'Open the Team → Files → “Open in SharePoint”, then copy the address up to /sites/<name>.' },
@@ -93,6 +96,7 @@ function mergeRecipe(cfg) {
                   { id: 'id', label: 'Id', req: true, kind: 'auto', v: "first(outputs('Get_master_match')?['body/value'])?['ID']", expr: true },
                   { id: 'cols', label: 'Columns', kind: 'auto', v: "Each column → items('For_each_record')?['<ColumnName>']", expr: true, why: 'Pick each column from the For each record values.' },
                   { id: 'seen', label: 'LastSeen', kind: 'auto', v: 'utcNow()', expr: true },
+                  ...updExtra,
                 ] }],
               no: [{ id: 'crt', title: 'Create item', ic: 'sp', g: 'S', conn: 'SharePoint', badge: '10', doc: 'sharepoint', search: 'Create item',
                 fields: [
@@ -204,6 +208,10 @@ function mergeRecipe(cfg) {
   add({ ch: 4, screen: 'designer', show: ['all'], sel: 'upd', panel: 'params', target: '[data-node="upd"]', title: 'True → Update · False → Create',
     do: ['In **True**: add **Update item** → Id: [[v:' + "first(outputs('Get_master_match')?['body/value'])?['ID']" + ']]', 'In **False**: add **Create item**', 'In both, map each column to the matching For each record value, and set LastSeen to [[v:utcNow()]]'],
     check: 'The canvas matches the Preview tab of this site.' });
+  if (updExtra.length) add({ ch: 4, screen: 'designer', show: ['all'], sel: 'upd', panel: 'params', target: '[data-node="upd"]', title: 'Track rank changes (for the OneNote page)',
+    text: 'Two extra columns in **Update item** let the monthly OneNote page list promotions.',
+    do: updExtra.map(f => `${f.label}: [[v:${f.v}]]`),
+    why: 'They only change when the Rank really changes, so the date shows when the promotion hit the roster.' });
 
   // Chapter 5: test
   add({ ch: 5, screen: 'designer', show: ['all'], target: '[data-cmd="checker"]', title: 'Save and run Flow checker',
@@ -648,8 +656,7 @@ function calSyncRecipe() {
   ];
 
   // Number the cards in canvas order (1, 2, 3 …)
-  let nb = 0; const num = list => list.forEach(n => { n.badge = String(++nb); ['children', 'yes', 'no'].forEach(k => n[k] && num(n[k])); });
-  num(nodes);
+  numberNodes(nodes);
 
   const deps = [
     ['in:file', 'f:rows.file', 'workbook'], ['in:logList', 'f:log.list', 'memory'],
@@ -689,7 +696,7 @@ function calSyncRecipe() {
   // Ch 1
   add({ ch: 1, screen: 'pa-home', target: '[data-home="create"]', title: 'Open Power Automate (DoD)', do: ['Go to [[v:https://make.powerautomate.appsplatform.us]] → **+ Create**'], doc: 'usgov' });
   add({ ch: 1, screen: 'pa-home', home: 'tiles', target: '[data-tile="scheduled"]', title: 'Pick “Scheduled cloud flow”', do: ['Click **Scheduled cloud flow**'] });
-  add({ ch: 1, screen: 'dlg', target: '[data-dlg="form"]', title: 'Name and schedule', do: ['Flow name: [[v:Training Calendar Sync]]', 'Repeat every [[v:{{every}}]] [[v:Hour]]', '**Create**'],
+  add({ ch: 1, screen: 'dlg', repeat: '{{every}} · Hour', target: '[data-dlg="form"]', title: 'Name and schedule', do: ['Flow name: [[v:Training Calendar Sync]]', 'Repeat every [[v:{{every}}]] [[v:Hour]]', '**Create**'],
     alt: 'Your old flow: turn it **Off** now so the two do not fight.' });
 
   // Ch 2
@@ -762,12 +769,169 @@ function calSyncRecipe() {
 }
 
 /* ------------------------------------------------------------------ */
+/* Monthly OneNote page: gains, losses, rank changes from the roster    */
+/* ------------------------------------------------------------------ */
+function oneNoteMonthlyRecipe() {
+  const MS = "outputs('Month_start')", ME = "outputs('Month_end')";
+  const within = (f, a, b) => `and(not(empty(item()?['${f}'])), greaterOrEquals(ticks(item()?['${f}']), ticks(${a})), less(ticks(item()?['${f}']), ticks(${b})))`;
+  const gainsC = `@and(${within('FirstSeen', MS, ME)}, greater(ticks(item()?['FirstSeen']), ticks(addDays('{{goLive}}', 1))))`;
+  const lossC = `@${within('LastSeen', `addDays(${MS}, -{{staleDays}})`, `addDays(${ME}, -{{staleDays}})`)}`;
+  const promoC = `@${within('RankChanged', MS, ME)}`;
+  const nm = "concat(item()?['LastName'], ', ', item()?['FirstName'])";
+  const d = f => `formatDateTime(item()?['${f}'], 'dd MMM yyyy')`;
+  const tbl = (arr, t) => `if(empty(body('${arr}')), '<p>None</p>', replace(body('${t}'), '<table>', '<table border="1">'))`;
+  const html = `<html><head><title>@{outputs('Page_title')}</title></head><body>`
+    + `<p><b>Gains:</b> @{length(body('Gains'))} · <b>Losses:</b> @{length(body('Losses'))} · <b>Rank changes:</b> @{length(body('Rank_changes'))}</p>`
+    + `<h2>New to the unit</h2>@{${tbl('Gains', 'Gains_table')}}`
+    + `<h2>Departed</h2>@{${tbl('Losses', 'Losses_table')}}`
+    + `<h2>Promotions / rank changes</h2>@{${tbl('Rank_changes', 'Rank_changes_table')}}`
+    + `<p><i>Built from the {{rosterList}} list by Power Automate on @{formatDateTime(utcNow(), 'dd MMM yyyy')}. Names, ranks, sections only.</i></p></body></html>`;
+  const next1 = (() => { const n = new Date(); const y = n.getMonth() === 11 ? n.getFullYear() + 1 : n.getFullYear(); const m = (n.getMonth() + 1) % 12 + 1; return `${y}-${String(m).padStart(2, '0')}-01T06:00:00Z`; })();
+  const SITE = { id: 'site', label: 'Site Address', req: true, kind: 'user', v: '{{site}}' };
+
+  const inputs = [
+    { id: 'site', label: 'SharePoint / Teams site URL', req: true, ph: 'https://<tenant>.sharepoint-mil.us/sites/YourTeam', help: 'Where your Master Roster lives.' },
+    { id: 'rosterList', label: 'Roster list name', def: 'Master Roster', help: 'From Roster Merge. Needs FirstSeen, LastSeen, PrevRank, RankChanged.' },
+    { id: 'goLive', label: 'Date Roster Merge first ran (yyyy-mm-dd)', req: true, ph: '2026-12-01', help: 'Everyone’s FirstSeen is that day, so it is skipped. Otherwise the first page would list the whole unit as gains.' },
+    { id: 'staleDays', label: 'Days off every roster before someone counts as departed', def: '3', help: 'Use the same number as Outlook Group Sync.' },
+    { id: 'notebook', label: 'OneNote notebook (training plan)', req: true, ph: 'FY27 Training Plan', help: 'You will pick it from a dropdown. Typing it here labels your build sheet.' },
+    { id: 'section', label: 'Section that holds the month pages', req: true, ph: 'FY27 Q2' },
+    { id: 'firstRun', label: 'First run (1st of next month, 0600 UTC)', def: next1, help: 'The page for a month is made on the 1st of the following month.' },
+  ];
+
+  const nodes = [
+    { id: 'trg', title: 'Recurrence', ic: 'rec', g: '⏱', conn: 'Schedule', doc: 'schedule', search: 'Recurrence',
+      fields: [
+        { id: 'int', label: 'Interval', req: true, kind: 'auto', v: '1' },
+        { id: 'freq', label: 'Frequency', req: true, kind: 'auto', v: 'Month' },
+        { id: 'start', label: 'Start time', kind: 'user', v: '{{firstRun}}', why: 'Repeats on the same day each month.' },
+      ] },
+    { id: 'ms', title: 'Month start', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'expr', search: 'Compose',
+      fields: [{ id: 'in', label: 'Inputs', req: true, kind: 'auto', v: "startOfMonth(getPastTime(1, 'Month'))", expr: true, why: 'First day of LAST month.' }] },
+    { id: 'me', title: 'Month end', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'expr', search: 'Compose',
+      fields: [{ id: 'in', label: 'Inputs', req: true, kind: 'auto', v: 'startOfMonth(utcNow())', expr: true, why: 'First day of THIS month (the cut-off).' }] },
+    { id: 'ttl', title: 'Page title', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'expr', search: 'Compose',
+      fields: [{ id: 'in', label: 'Inputs', req: true, kind: 'auto', v: `concat('Personnel changes – ', formatDateTime(${MS}, 'MMMM yyyy'))`, expr: true }] },
+    { id: 'ros', title: 'Get roster', rename: true, ic: 'sp', g: 'S', conn: 'SharePoint', doc: 'getItems', search: 'Get items',
+      fields: [SITE, { id: 'list', label: 'List Name', req: true, kind: 'user', v: '{{rosterList}}' }, { id: 'top', label: 'Top Count', kind: 'auto', v: '5000', why: 'Default is only 100 items.' }] },
+    { id: 'gF', title: 'Gains', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'dataOps', search: 'Filter array',
+      fields: [{ id: 'from', label: 'From', req: true, kind: 'auto', v: "outputs('Get_roster')?['body/value']", expr: true },
+        { id: 'cond', label: 'Condition (Edit in advanced mode)', req: true, kind: 'auto', v: gainsC, expr: true, why: 'First seen on a roster last month (not on go-live day).' }] },
+    { id: 'lF', title: 'Losses', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'dataOps', search: 'Filter array',
+      fields: [{ id: 'from', label: 'From', req: true, kind: 'auto', v: "outputs('Get_roster')?['body/value']", expr: true },
+        { id: 'cond', label: 'Condition (Edit in advanced mode)', req: true, kind: 'auto', v: lossC, expr: true, why: 'Dropped off every roster during last month. Each person is counted in exactly one month.' }] },
+    { id: 'pF', title: 'Rank changes', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'dataOps', search: 'Filter array',
+      fields: [{ id: 'from', label: 'From', req: true, kind: 'auto', v: "outputs('Get_roster')?['body/value']", expr: true },
+        { id: 'cond', label: 'Condition (Edit in advanced mode)', req: true, kind: 'auto', v: promoC, expr: true, why: 'Rank changed last month (Roster Merge stamps RankChanged).' }] },
+    { id: 'gT', title: 'Gains table', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'dataOps', search: 'Create HTML table',
+      fields: [{ id: 'from', label: 'From', req: true, kind: 'auto', v: "body('Gains')", expr: true },
+        { id: 'cols', label: 'Columns: Custom', kind: 'auto', v: `Rank = item()?['Rank'] · Name = ${nm} · Section = item()?['Section'] · Arrived = ${d('FirstSeen')}` }] },
+    { id: 'lT', title: 'Losses table', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'dataOps', search: 'Create HTML table',
+      fields: [{ id: 'from', label: 'From', req: true, kind: 'auto', v: "body('Losses')", expr: true },
+        { id: 'cols', label: 'Columns: Custom', kind: 'auto', v: `Rank = item()?['Rank'] · Name = ${nm} · Section = item()?['Section'] · Last on roster = ${d('LastSeen')}` }] },
+    { id: 'pT', title: 'Rank changes table', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'dataOps', search: 'Create HTML table',
+      fields: [{ id: 'from', label: 'From', req: true, kind: 'auto', v: "body('Rank_changes')", expr: true },
+        { id: 'cols', label: 'Columns: Custom', kind: 'auto', v: `Name = ${nm} · Section = item()?['Section'] · From = item()?['PrevRank'] · To = item()?['Rank'] · Date = ${d('RankChanged')}` }] },
+    { id: 'html', title: 'Page HTML', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'onenote', search: 'Compose',
+      fields: [{ id: 'in', label: 'Inputs', req: true, kind: 'auto', v: html, why: 'The <title> becomes the page title. Empty lists show “None”.' }] },
+    { id: 'pg', title: 'Get section pages', rename: true, ic: 'on', g: 'N', conn: 'OneNote (Business)', doc: 'onenote', search: 'Get pages for a specific section',
+      fields: [
+        { id: 'nb', label: 'Notebook Key', req: true, kind: 'user', v: '{{notebook}}', why: 'Pick from the dropdown. It cannot be typed.' },
+        { id: 'sec', label: 'Notebook section', req: true, kind: 'user', v: '{{section}}' },
+      ] },
+    { id: 'ex', title: 'Already made?', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'dataOps', search: 'Filter array',
+      fields: [{ id: 'from', label: 'From', req: true, kind: 'auto', v: "outputs('Get_section_pages')?['body/value']", expr: true },
+        { id: 'cond', label: 'Condition (Edit in advanced mode)', req: true, kind: 'auto', v: "@equals(item()?['title'], outputs('Page_title'))", expr: true, why: 'Running twice in a month will not make a second page.' }] },
+    { id: 'c', title: 'Page missing?', rename: true, type: 'cond', ic: 'ctl', g: '◇', conn: 'Control', doc: 'condition', search: 'Condition',
+      fields: [
+        { id: 'left', label: 'Choose a value', req: true, kind: 'auto', v: "length(body('Already_made'))", expr: true },
+        { id: 'op', label: 'Operator', req: true, kind: 'auto', v: 'is equal to' },
+        { id: 'right', label: 'Choose a value', req: true, kind: 'auto', v: '0' },
+      ],
+      yes: [{ id: 'crt', title: 'Create page in a section', ic: 'on', g: 'N', conn: 'OneNote (Business)', doc: 'onenote', search: 'Create page in a section',
+        fields: [
+          { id: 'nb', label: 'Notebook Key', req: true, kind: 'user', v: '{{notebook}}' },
+          { id: 'sec', label: 'Notebook section', req: true, kind: 'user', v: '{{section}}' },
+          { id: 'body', label: 'Page Content', req: true, kind: 'auto', v: "outputs('Page_HTML')", expr: true },
+        ], gotcha: 'The page is added at the bottom of the section as a normal page. Drag it under the month page and press Ctrl+Alt+] to make it a subpage (the connector cannot indent pages).' }],
+      no: [] },
+  ];
+  numberNodes(nodes);
+
+  const deps = [
+    ['in:rosterList', 'f:ros.list', 'roster'], ['n:ms', 'f:gF.cond', 'window'], ['n:me', 'f:lF.cond', ''],
+    ['n:ros', 'f:gF.from', ''], ['n:gF', 'f:gT.from', ''], ['n:lF', 'f:lT.from', ''], ['n:pF', 'f:pT.from', ''],
+    ['n:ttl', 'f:html.in', 'title'], ['n:pg', 'f:ex.from', 'pages there now'], ['n:html', 'f:crt.body', 'the page'], ['in:goLive', 'f:gF.cond', 'skip go-live'],
+  ];
+
+  const chapters = ['Get the roster ready', 'Create the flow', 'Pick the month', 'Sort the roster', 'Build the page', 'Put it in OneNote', 'Test & tidy'];
+  const s = []; const add = o => s.push(o);
+  const ALL = ['trg', 'ms', 'me', 'ttl', 'ros', 'gF', 'lF', 'pF', 'gT', 'lT', 'pT', 'html', 'pg', 'ex', 'c', 'crt'];
+  const upTo = id => ALL.slice(0, ALL.indexOf(id) + 1);
+
+  add({ ch: 0, screen: 'sp', sp: 'cols', spCols: ['FirstSeen', 'LastSeen', 'PrevRank', 'RankChanged'], spTypes: ['Date and time (Roster Merge)', 'Date and time (Roster Merge)', 'Single line of text (add it)', 'Date and time (add it)'], target: '.sp-cols', title: 'Teach Roster Merge to notice promotions',
+    text: 'Gains and losses already come from FirstSeen and LastSeen. Promotions need two new columns.',
+    do: ['In [[v:{{rosterList}}]] add: [[v:PrevRank]] (Single line of text) and [[v:RankChanged]] (Date and time)', 'In your **Roster Merge** flow, open **Update item** and fill PrevRank and RankChanged with the expressions from the Roster Merge recipe (Guided Build → “Track rank changes”)'],
+    why: 'They only change when the Rank really changes, so the page can say “SPC → SGT, 03 Mar”.', check: 'Both columns exist. Roster Merge still runs green.' });
+  add({ ch: 0, screen: 'sp', sp: 'view', target: '[data-sp="view"]', title: 'Open the training plan notebook once',
+    do: ['Open [[v:{{notebook}}]] in OneNote for the web (from Teams or SharePoint)', 'Click into section [[v:{{section}}]]'],
+    why: 'Power Automate’s notebook dropdown lists **recently opened** notebooks. Opening it once makes it show up.',
+    alt: 'Error “the user doesn’t have permissions… UserRemoteAPIs”? Your site owner must give your permission level “Use Remote Interfaces”. Paste the error into Error Help.' });
+
+  add({ ch: 1, screen: 'pa-home', target: '[data-home="create"]', title: 'Open Power Automate (DoD)', do: ['Go to [[v:https://make.powerautomate.appsplatform.us]] → **+ Create**'], doc: 'usgov' });
+  add({ ch: 1, screen: 'pa-home', home: 'tiles', target: '[data-tile="scheduled"]', title: 'Pick “Scheduled cloud flow”', do: ['Click **Scheduled cloud flow**'] });
+  add({ ch: 1, screen: 'dlg', repeat: '1 · Month', target: '[data-dlg="form"]', title: 'Name it, run monthly', do: ['Flow name: [[v:Monthly Personnel Page]]', 'Starting: the 1st of next month, 06:00', 'Repeat every [[v:1]] [[v:Month]] → **Create**'] });
+
+  add({ ch: 2, screen: 'designer', show: upTo('me'), sel: 'ms', panel: 'params', target: '[data-node="ms"]', title: 'Work out last month',
+    do: ['+ → **Compose** → rename [[v:Month start]] → fx [[v:' + "startOfMonth(getPastTime(1, 'Month'))" + ']]', '+ → **Compose** → rename [[v:Month end]] → fx [[v:startOfMonth(utcNow())]]'], doc: 'expr' });
+  add({ ch: 2, screen: 'designer', show: upTo('ttl'), sel: 'ttl', panel: 'params', target: '[data-field="ttl.in"]', title: 'Make the page title',
+    do: ['**Compose** → rename [[v:Page title]]', `fx: [[v:concat('Personnel changes – ', formatDateTime(${MS}, 'MMMM yyyy'))]]`], check: 'Gives “Personnel changes – November 2026”.' });
+
+  add({ ch: 3, screen: 'designer', show: upTo('ros'), sel: 'ros', panel: 'params', target: '[data-field="ros.list"]', title: 'Read the roster',
+    do: ['**Get items** → rename [[v:Get roster]]', 'Site [[v:{{site}}]] · List [[v:{{rosterList}}]] · Top Count [[v:5000]]'] });
+  add({ ch: 3, screen: 'designer', show: upTo('gF'), sel: 'gF', panel: 'params', target: '[data-field="gF.cond"]', title: 'Gains',
+    do: ['**Filter array** → rename [[v:Gains]] → From [[v:' + "outputs('Get_roster')?['body/value']" + ']]', `Edit in advanced mode: [[v:${gainsC}]]`] });
+  add({ ch: 3, screen: 'designer', show: upTo('lF'), sel: 'lF', panel: 'params', target: '[data-field="lF.cond"]', title: 'Losses',
+    do: ['**Filter array** → rename [[v:Losses]] → same From', `Advanced mode: [[v:${lossC}]]`],
+    why: 'Someone last seen on the 30th is not “gone” until {{staleDays}} days later, so they land on next month’s page. Nobody is counted twice.' });
+  add({ ch: 3, screen: 'designer', show: upTo('pF'), sel: 'pF', panel: 'params', target: '[data-field="pF.cond"]', title: 'Rank changes',
+    do: ['**Filter array** → rename [[v:Rank changes]] → same From', `Advanced mode: [[v:${promoC}]]`] });
+
+  add({ ch: 4, screen: 'designer', show: upTo('pT'), sel: 'gT', panel: 'params', target: '[data-node="gT"]', title: 'Three tables',
+    do: ['**Create HTML table** ×3 → rename [[v:Gains table]], [[v:Losses table]], [[v:Rank changes table]]', 'From: the matching Filter array body', 'Columns: **Custom**, then the headers and values shown on the Preview tab (click each table card)'],
+    why: 'No DoD IDs or other PII on the page: rank, name, section, date.' });
+  add({ ch: 4, screen: 'designer', show: upTo('html'), sel: 'html', panel: 'params', target: '[data-field="html.in"]', title: 'Assemble the page',
+    do: ['**Compose** → rename [[v:Page HTML]]', `Paste into Inputs: [[v:${html}]]`],
+    alt: 'Pasting @{…} parts: they turn into purple tokens on their own. If one stays as plain text, re-add it with the fx box.' });
+
+  add({ ch: 5, screen: 'designer', show: upTo('pg'), sel: 'pg', panel: 'params', target: '[data-field="pg.nb"]', title: 'Look at the section first',
+    do: ['**Get pages for a specific section** (OneNote (Business)) → rename [[v:Get section pages]]', 'Notebook Key: pick [[v:{{notebook}}]] · Notebook section: pick [[v:{{section}}]]'], doc: 'onenote' });
+  add({ ch: 5, screen: 'designer', show: upTo('ex'), sel: 'ex', panel: 'params', target: '[data-field="ex.cond"]', title: 'Skip if the page exists',
+    do: ['**Filter array** → rename [[v:Already made?]] → From [[v:' + "outputs('Get_section_pages')?['body/value']" + ']]', "Advanced mode: [[v:@equals(item()?['title'], outputs('Page_title'))]]"] });
+  add({ ch: 5, screen: 'designer', show: ['all'], sel: 'crt', panel: 'params', target: '[data-node="crt"]', title: 'Create the page',
+    do: ['**Condition** → rename [[v:Page missing?]] → [[v:' + "length(body('Already_made'))" + ']] **is equal to** [[v:0]]', 'In **True**: **Create page in a section** → same notebook and section', "Page Content: [[v:outputs('Page_HTML')]]"] });
+
+  add({ ch: 6, screen: 'designer', show: ['all'], target: '[data-cmd="test"]', title: 'Test it now',
+    do: ['**Save → Flow checker → Test → Manually → Run flow**', 'Open the section: a page called **Personnel changes – <last month>** is at the bottom'], alt: 'Errors? Paste them into **Error Help**.' });
+  add({ ch: 6, screen: 'sp', sp: 'view', target: '[data-sp="view"]', title: 'Make it a subpage',
+    do: ['Drag the new page right under that month’s page', 'With it selected, press **Ctrl+Alt+]** (or right-click → **Make Subpage**)'],
+    why: 'The connector cannot indent pages, so this one move stays manual. It takes two seconds a month.' });
+  add({ ch: 6, screen: 'run', target: '.runs tr.ok', title: 'Sanity-check the numbers',
+    do: ['Compare the Gains and Losses with what S1 tracked', 'Someone missing from Gains? Their FirstSeen is in another month or blank', 'Whole unit listed as gains? Fix the go-live date ([[v:{{goLive}}]])', 'Leave the flow **On**: next page appears on the 1st'],
+    check: 'A correct page for last month. 🎉' });
+
+  return { id: 'onenote', name: 'Monthly Personnel Page', icon: '🗒️', flowName: 'Monthly Personnel Page',
+    summary: 'On the 1st of each month, add a OneNote page to the training plan listing last month’s gains, losses, and promotions from the Master Roster.',
+    inputs, nodes, deps, chapters, steps: s, lists2: { listInput: 'rosterList', label: 'Your roster list needs:', cols: ['FirstSeen', 'LastSeen', 'PrevRank', 'RankChanged', 'Rank', 'LastName', 'FirstName', 'Section'] } };
+}
+
+/* ------------------------------------------------------------------ */
 export const RECIPES = [
   mergeRecipe({
     id: 'roster', name: 'Roster Merge', icon: '🪖',
     summary: 'Combine rosters from many SharePoint / Teams folders into one Master Roster list, matched on DoD ID (or name when a file has no DoD ID).',
     srcListDef: 'Roster Sources',
-    masterDef: { name: 'Master Roster', cols: ['Title', 'DODID', 'NameKey', 'LastName', 'FirstName', 'Rank', 'Section', 'Email', 'IPPSAID', 'GCSSID', 'SourceName', 'MatchMethod', 'FirstSeen', 'LastSeen'] },
+    masterDef: { name: 'Master Roster', cols: ['Title', 'DODID', 'NameKey', 'LastName', 'FirstName', 'Rank', 'Section', 'Email', 'IPPSAID', 'GCSSID', 'SourceName', 'MatchMethod', 'FirstSeen', 'LastSeen', 'PrevRank', 'RankChanged'] },
     keys: [
       { id: 'DODID', label: 'DoD ID (EDIPI)', ph: 'DODID', help: 'Leave blank if this file has no DoD ID.' },
       { id: 'LastName', label: 'Last name', req: true, ph: 'Last Name', help: 'Only one “LAST, FIRST MI” column? Add two helper columns in Excel: =TRIM(TEXTBEFORE(A2,",")) and =TRIM(TEXTAFTER(A2,","))' },
@@ -786,6 +950,10 @@ export const RECIPES = [
       options: [['DODID', 'DoD ID (EDIPI)'], ['IPPSA', 'IPPS-A Employee ID (matched by name)'], ['GCSS', 'GCSS-A number (matched by name)'], ['NAME', 'Name only'], ['SSN', 'SSN / partial SSN 🔒']],
       help: 'Anything other than DoD ID is matched by NameKey and flagged “Name – review”.',
       warn: { SSN: '🔒 SSN is never mapped or copied. This file will be matched by name and flagged for review. Leave its SSN column out of every mapping.' } },
+    updExtra: [
+      { id: 'prev', label: 'PrevRank', kind: 'auto', v: "if(and(not(empty(items('For_each_record')?['Rank'])), not(empty(first(outputs('Get_master_match')?['body/value'])?['Rank'])), not(equals(toUpper(first(outputs('Get_master_match')?['body/value'])?['Rank']), toUpper(items('For_each_record')?['Rank'])))), first(outputs('Get_master_match')?['body/value'])?['Rank'], first(outputs('Get_master_match')?['body/value'])?['PrevRank'])", expr: true, why: 'Keeps the old rank when it changes.' },
+      { id: 'rchg', label: 'RankChanged', kind: 'auto', v: "if(and(not(empty(items('For_each_record')?['Rank'])), not(empty(first(outputs('Get_master_match')?['body/value'])?['Rank'])), not(equals(toUpper(first(outputs('Get_master_match')?['body/value'])?['Rank']), toUpper(items('For_each_record')?['Rank'])))), utcNow(), first(outputs('Get_master_match')?['body/value'])?['RankChanged'])", expr: true, why: 'Date the new rank first showed up.' },
+    ],
     keyLabel: 'DoD ID (or NameKey when the file has no DoD ID)',
     keyExpr: "if(empty(items('For_each_record')?['DODID']), concat('NameKey eq ''', items('For_each_record')?['NameKey'], ''''), concat('DODID eq ''', items('For_each_record')?['DODID'], ''''))",
   }),
@@ -822,6 +990,7 @@ export const RECIPES = [
   }),
   groupSyncRecipe(),
   calSyncRecipe(),
+  oneNoteMonthlyRecipe(),
 ];
 
 export function getRecipe(id) { return RECIPES.find(r => r.id === id); }

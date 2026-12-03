@@ -56,7 +56,7 @@ function missingCount(r) {
 }
 
 /* ---------------- shell ---------------- */
-const NAV = [['wizard', 'Flow Wizard'], ['errors', 'Error Help'], ['office', 'Office Toolkit'], ['onenote', 'OneNote <span class="tag" style="background:#2c3d30;color:#9fb8a3;border-color:#2c3d30">v2</span>'], ['docs', 'Docs Library']];
+const NAV = [['wizard', 'Flow Wizard'], ['errors', 'Error Help'], ['office', 'Office Toolkit'], ['onenote', 'OneNote'], ['docs', 'Docs Library']];
 function shell(route) {
   $('#nav').innerHTML = NAV.map(([id, t]) => `<a href="#/${id}" class="${route === id ? 'on' : ''}">${t}</a>`).join('');
 }
@@ -272,7 +272,7 @@ function renderScreen(r, st, inp) {
     let body = '';
     if (st.sp === 'newlist') body = `<div style="display:flex;gap:10px"><span class="btn pri" data-sp="new">+ New</span><span class="btn">Page</span><span class="btn">Site contents</span></div>
       <div class="card" style="width:260px;margin-top:8px"><div>List</div><div class="muted small">Document library · Page · Space · App</div></div>`;
-    else if (st.sp === 'cols') body = `<b>${esc(resolve(st.title, inp).text)}</b><div class="sp-cols">${st.spCols.map((c0, i) => { const c = resolve(c0, inp).text; return `<div class="sp-col"><b>${esc(c)}</b><span>${st.spTypes ? esc(st.spTypes[i] || '') : c === 'Title' ? 'exists already' : c === 'ColumnMap' ? 'Multiple lines of text' : /Seen|Suspense/.test(c) ? 'Date and time' : c === 'AssignedTo' ? 'Person (or text)' : 'Single line of text'}</span></div>`; }).join('')}<div class="sp-col" style="border-style:dashed">+ Add column</div></div>`;
+    else if (st.sp === 'cols') body = `<b>${esc(resolve(st.title, inp).text)}</b><div class="sp-cols">${st.spCols.map((c0, i) => { const c = resolve(c0, inp).text; return `<div class="sp-col"><b>${esc(c)}</b><span>${st.spTypes ? esc(st.spTypes[i] || '') : c === 'Title' ? 'exists already' : c === 'ColumnMap' ? 'Multiple lines of text' : /Seen|Suspense|Changed/.test(c) ? 'Date and time' : c === 'AssignedTo' ? 'Person (or text)' : 'Single line of text'}</span></div>`; }).join('')}<div class="sp-col" style="border-style:dashed">+ Add column</div></div>`;
     else if (st.sp === 'grid') body = `<div style="display:flex;gap:10px"><span class="btn">+ New</span><span class="btn pri" data-sp="grid">Edit in grid view</span><span class="btn">Share</span></div><div class="card" style="margin-top:12px">Title · SiteURL · Library · FilePath · TableName · ColumnMap</div>`;
     else body = `<div style="display:flex;gap:10px;align-items:center"><span class="btn">+ New</span><span class="btn">Edit in grid view</span><span class="btn pri" data-sp="view" style="margin-left:auto">All Items ▾ (views)</span></div><div class="card" style="margin-top:12px">Title · Section · AssignedTo · Suspense · Status · DocLink</div>`;
     return `<div class="fake"><div class="topbar" style="background:#036c70">SharePoint · ${esc(site)}</div><div class="body">${body}</div></div>`;
@@ -285,7 +285,7 @@ function renderScreen(r, st, inp) {
   }
   if (st.screen === 'dlg') {
     return `<div class="fake"><div class="topbar" style="background:var(--pa)">▦ Power Automate</div><div class="body" style="background:rgba(0,0,0,.25)"><div class="dlg" data-dlg="form"><b style="font-size:16px">Build a cloud flow</b>
-      <div class="f"><label>Flow name</label><div class="v2">${esc(r.flowName || r.name)}</div></div><div class="f"><label>Starting / Repeat every</label><div class="v2">1 · Day</div></div>
+      <div class="f"><label>Flow name</label><div class="v2">${esc(r.flowName || r.name)}</div></div><div class="f"><label>Starting / Repeat every</label><div class="v2">${esc(resolve(st.repeat || '1 · Day', inp).text)}</div></div>
       <div style="text-align:right"><span class="btn">Skip</span> <span class="btn pri">Create</span></div></div></div></div>`;
   }
   return `<div class="fake"><div class="topbar" style="background:var(--pa)">▦ Power Automate · Run history</div><div class="body runs"><table><tr><th>Start</th><th>Duration</th><th>Status</th></tr>
@@ -424,7 +424,7 @@ function pageOffice() {
     <li>Only use command-approved GenAI tools for anything CUI.</li></ul>`)}
   ${card(['SharePoint', 'OneNote'], '4 · Monthly page: gains, losses, promotions', `<ul>
     <li>Roster Merge stores <b>FirstSeen</b> and <b>LastSeen</b>. New = FirstSeen this month; Departed = LastSeen older than X days; Promotions = Rank changed (add a PrevRank column).</li>
-    <li>A monthly flow: Get items (filtered) → Create HTML table → <b>OneNote: Create page in a section</b> (standard connector). ${docLink('onenote')}</li></ul>`)}
+    <li><b>Build it:</b> <a href="#/wizard" data-recipe-link="onenote">Monthly Personnel Page recipe</a>: Get items → Create HTML table → <b>OneNote: Create page in a section</b> (standard connector). ${docLink('onenote')}</li></ul>`)}
   ${card(['Excel', 'PowerPoint'], '5 · Living line & block chart', `<ul>
     <li>Add <b>ReportsTo</b> and <b>Position</b> columns to the Master Roster.</li>
     <li>Option A: Excel table (from the list) → org chart drawn by formulas/SmartArt you refresh monthly.</li>
@@ -440,13 +440,13 @@ function pageOffice() {
 
 /* ================= ONENOTE (v2) ================= */
 function pageOneNote() {
-  app().innerHTML = `<div class="page"><h1>OneNote <span class="tag">v2 · planning</span></h1><p class="lead">Your setup: one page per month, with sub-pages holding the training plan.</p>
+  app().innerHTML = `<div class="page"><h1>OneNote</h1><p class="lead">Your setup: one page per month, with sub-pages holding the training plan.</p>
   <div class="grid2"><div class="card"><h3 style="margin-top:0">What a flow can do with OneNote (standard connector)</h3><ul class="small">
     <li>✅ <b>Create a page</b> in a section from HTML (tables included).</li><li>✅ <b>List pages</b> in a section and <b>read page content</b> as HTML.</li>
     <li>⚠ Reading tables back out of HTML is fragile. Formatting changes break it.</li><li>❌ Editing an existing table in place isn't reliable.</li></ul><p class="small">📘 ${docLink('onenote')}</p></div>
   <div class="card"><h3 style="margin-top:0">Recommended direction: Write, don't read</h3><p class="small">Keep events in a <b>Training Events</b> SharePoint list (the source of truth). A monthly flow <b>generates</b> that month's OneNote page and sub-page (training plan table, plus gains/losses/promotions from the Master Roster). OneNote becomes the readable notebook. The list is what flows trust.</p>
   <p class="small"><b>Decide later:</b> if you must keep authoring in OneNote, v2 can add a “read” flow for one tightly formatted table per sub-page.</p></div></div>
-  <div class="note info">Coming in v2: a “Monthly OneNote page” recipe with guided build, once the Training Events list exists.</div></div>`;
+  <div class="note info">✅ Ready: <a href="#/wizard" data-recipe-link="onenote">Monthly Personnel Page recipe</a> writes last month’s gains, losses and promotions to your training plan notebook on the 1st. Next up: the monthly training-plan page from your calendar sync data.</div></div>`;
 }
 
 /* ================= DOCS ================= */
