@@ -319,3 +319,4 @@ details.alt summary{color:var(--pa);cursor:pointer}
 .clip-ta { width: 420px; max-width: 60vw; height: 140px; font: 11px/1.4 ui-monospace, monospace; }
 .clip-how ol { margin: 6px 0 0 18px; }
 @media print { .clip-card { display: none; } }
+.clip-notes { margin: 2px 0 0 16px; padding: 0; }

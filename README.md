@@ -14,7 +14,7 @@ links to Microsoft Learn.
 
 **Failure alerts** in every recipe: the flow is built inside a **Try** scope; a **Catch** scope (Run after: has failed / has timed out) uses `result('Try')` to email you the failed step, the error and a link to the run, then **Terminate** marks the run Failed. Microsoft's documented pattern, standard connectors only.
 
-**Copy actions** (experimental, recipe Preview): copies a whole Scope of actions as the JSON the *new* designer uses for copy/paste, so you can paste it with **+ → Paste an action**. Suspense Reminders has the full Try box; every recipe has the Catch box. Connector cards may ask you to pick your connection after pasting.
+**Copy actions** (experimental, recipe Preview): copies a whole Scope of actions as the JSON the *new* designer uses for copy/paste, so you can paste it with **+ → Paste an action**. Every recipe has a Try box (the whole flow after the trigger, with your values filled in) and a Catch box. Operation IDs and parameter keys match Microsoft's connector reference. Connector cards may ask you to pick your connection after pasting; calendar, OneNote notebook/section and sometimes Excel file pickers must be re-picked from their dropdowns (the card lists which).
 
 **Move settings** (header link): export your recipe values to a small JSON file at home and import it on your work computer. Attachments and chart data are never included.
 

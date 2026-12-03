@@ -19,9 +19,9 @@ function toast(msg) {
   const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg;
   document.body.appendChild(t); setTimeout(() => t.remove(), 1800);
 }
-async function copy(text) {
-  try { await navigator.clipboard.writeText(text); toast('Copied ✓'); }
-  catch { const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); toast('Copied ✓'); }
+async function copy(text, msg = 'Copied ✓') {
+  try { await navigator.clipboard.writeText(text); toast(msg); }
+  catch { const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); toast(msg); }
 }
 
 /* ---------------- recipe + data helpers ---------------- */
@@ -231,22 +231,23 @@ function renderClip(r, inp) {
   CLIP = clipBlocks(r, inp);
   const open = host.querySelector('details.clip-how')?.open;
   const blocks = CLIP.map(b => `<div class="clip-b"><div><b>${esc(b.title)}</b><div class="small muted">${esc(b.what)}</div>
-      ${b.missing.length ? `<div class="small" style="color:#d92d2d">🔴 Fill in first: ${esc(b.missing.join(', '))}</div>` : ''}</div>
+      ${b.missing.length ? `<div class="small" style="color:#d92d2d">🔴 Fill in first: ${esc(b.missing.join(', '))}</div>` : ''}
+      ${b.notes && b.notes.length ? `<div class="small"><b>After you paste:</b><ul class="clip-notes">${b.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul></div>` : ''}</div>
     <div class="clip-act"><button class="btn sm pri" data-clip="${b.id}" ${b.missing.length ? 'disabled' : ''}>📋 Copy ${esc(b.id === 'try' ? 'Try box' : 'Catch box')}</button>
       <details><summary class="small">Show the code</summary><textarea readonly class="clip-ta">${esc(b.json)}</textarea></details></div></div>`).join('');
   host.innerHTML = `<h3>📋 Copy actions <span class="tag">experimental</span></h3>
     <p class="small muted">Skip the typing: copy a whole box of actions and paste it into the <b>new</b> Power Automate designer. Built in this tab from your Inputs. Nothing is sent anywhere.
-    ${r.id === 'suspense' ? '' : 'For this recipe only the Catch box is ready so far. Build the rest with the Guided Build.'}</p>
+</p>
     ${blocks}
     <details class="clip-how" ${open ? 'open' : ''}><summary><b>How to paste (2 minutes)</b></summary><ol class="small">
       <li>Create the flow and set up the trigger by hand (Guided Build chapter “Create the flow”). Save.</li>
-      ${r.id === 'suspense' ? '<li>Click <b>Copy Try box</b>. In the designer, click the <b>+</b> under the trigger → <b>Paste an action</b>. If the browser asks to read the clipboard, choose <b>Allow</b>.</li>' : ''}
+      <li>Click <b>Copy Try box</b>. In the designer, click the <b>+</b> under the trigger → <b>Paste an action</b>. If the browser asks to read the clipboard, choose <b>Allow</b>.</li>
       <li>Click <b>Copy Catch box</b>. Click the <b>+</b> <b>below</b> your Try box (outside it) → <b>Paste an action</b>.</li>
       <li>Catch → <b>Settings</b> → <b>Run after</b>: check Try is set to <b>has failed</b> and <b>has timed out</b> only.</li>
       <li>Open each SharePoint and Outlook card. If it shows a red ! or “Invalid connection”, pick your connection (or sign in).</li>
       <li><b>Save</b> → <b>Flow checker</b> → <b>Test</b>. Compare with the Preview above.</li>
       <li>No “Paste an action” option? You may be on the classic designer, or your browser blocked the clipboard. Turn on the new designer (top-right toggle), or build it with the Guided Build. Nothing is lost.</li>
-    </ol><p class="small muted">Tell me how it went at work: if the paste works, I can add a Try box to the other recipes.</p></details>`;
+    </ol><p class="small muted">Card names in the pasted box match the Guided Build, minus question marks (e.g. “Already in list”). If a paste fails, paste the error into Error Help.</p></details>`;
 }
 
 function inputHTML(def, val, attrs) {
@@ -1018,7 +1019,7 @@ document.addEventListener('click', async e => {
   if (!t) return;
   const d = t.dataset;
   if (d.copy !== undefined) return copy(d.copy);
-  if (d.clip) { const b = CLIP.find(x => x.id === d.clip); if (b) copy(b.json).then(() => setTimeout(() => toast('Now in Power Automate: + → Paste an action'), 1900)); return; }
+  if (d.clip) { const b = CLIP.find(x => x.id === d.clip); if (b) copy(b.json, 'Copied ✓ Now in Power Automate: + → Paste an action'); return; }
   if (d.recipeLink) { S.recipeId = d.recipeLink; S.view = 'preview'; S.wzStep = 0; save(); return; }
   if (d.view) { S.view = d.view; save(); return route(); }
   if (d.recipe) { S.recipeId = d.recipe; S.view = 'preview'; S.wzStep = 0; S.gstep = 0; S.sel = null; save(); return route(); }
