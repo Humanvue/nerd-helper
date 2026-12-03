@@ -347,6 +347,7 @@ function renderWizardForm(r, step) {
       <li><b>Import setup</b> → <b>Create as new</b>. Each connection under <b>Related resources</b> → <b>Select during import</b> → pick yours → <b>Save</b>.</li>
       <li><b>Import</b> → <b>Open flow</b>${fixes.length ? `, then fix:<ul class="clip-notes">${fixes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : '.'}</li>
       <li><b>Save</b> → <b>Flow checker</b>.</li></ol>
+    ${swapButtons(r)}
     ${testAt >= 0 ? `<h4 class="rx-h">3 · Test</h4><button class="btn sm rx-wrap" data-act="guidedat" data-step="${testAt}" title="${esc(r.chapters[r.steps[testAt].ch])}">Imported it → go to the Test steps</button>` : ''}
     <h4 class="rx-h muted">Or build it by hand</h4>
     <p class="small">If import is blocked or errors: <button class="btn sm" data-act="guidedat" data-step="${r.steps.findIndex(x => /^create the flow$/i.test(r.chapters[x.ch] || ''))}">Guided Build, step by step</button> <button class="btn sm" data-act="sheet">⬇ Build sheet (text checklist)</button></p>`;
@@ -405,6 +406,12 @@ function renderGuided(r, head) {
   requestAnimationFrame(() => { centerCanvas(); placeSpotlight(st); setTimeout(() => placeSpotlight(st), 120); });
 }
 
+// Guided Build buttons for cards the package leaves as placeholders (Excel "List rows").
+function swapButtons(r) {
+  if (!PKG || !PKG.swaps || !PKG.swaps.length) return '';
+  return PKG.swaps.map(t => { const n = allNodes(r.nodes).find(x => x.title === t); const i = n ? r.steps.findIndex(st => st.sel === n.id) : -1;
+    return i >= 0 ? `<button class="btn sm" data-act="guidedat" data-step="${i}">Show me how: add “${esc(t)}” (Guided Build step ${i + 1})</button>` : ''; }).join(' ');
+}
 // "A: fix" + "B: fix" → "A, B: fix" (same fix listed once)
 function groupNotes(notes) {
   const by = new Map();
@@ -423,6 +430,7 @@ function shortcutHTML(r, st, inp) {
       <li><b>Import setup</b> → <b>Create as new</b>. Each connection under <b>Related resources</b> → <b>Select during import</b> → pick yours.</li>
       <li><b>Import</b> → <b>Open flow</b>. Then fix:${groupNotes(PKG.notes).length ? `<ul class="clip-notes">${groupNotes(PKG.notes).map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ' nothing extra for this recipe.'}${(r.nodes[0].fields || []).some(f => f.id === 'hours') && !(r.nodes[0].fields || []).some(f => f.id === 'tz') ? ' Set the Recurrence <b>Time zone</b> (the hour is read as UTC).' : ''}</li>
       <li><b>Save</b> → <b>Flow checker</b>.</li></ol>
+    ${swapButtons(r)}
     ${testAt >= 0 ? `<button class="btn sm" data-goto="${testAt}">Imported it → jump to “${esc(r.chapters[r.steps[testAt].ch])}”</button>` : ''}
     <div class="small muted" style="margin-top:4px">Import blocked or erroring? Close this and keep building step by step. Nothing is lost.</div></details>`;
 }

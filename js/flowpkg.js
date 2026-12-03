@@ -43,8 +43,31 @@ const PICKERS = {
   CreatePageInSection: { keys: ['notebookKey', 'sectionId'], fill: { notebookKey: 'PICK-YOUR-NOTEBOOK', sectionId: 'PICK-YOUR-SECTION' }, what: 'Notebook Key and Notebook section' },
 };
 const asExpr = v => `@{'${String(v).replace(/'/g, "''")}'}`;
-function placeholderPickers(actions, fixes = []) {
+// Excel "List rows" with typed values: even placeholder expressions were looked up
+// on save (tested in the DoD tenant, Dec 2026). So the package leaves the Excel card
+// out and puts a same-named Compose in its place; expressions that read it still
+// save. After import: delete it, add the real Excel card, give it the same name.
+function excelSwap(name, a) {
+  const p = a.inputs.parameters || {};
+  const v = k => String(p[k] ?? '').replace(/^@\{'(.*)'\}$/, '$1');
+  const title = name.replace(/_/g, ' ');
+  const inputs = {
+    REPLACE_THIS_CARD: `Delete this card. In its place add Excel Online (Business) → List rows present in a table, rename it exactly “${title}”.`,
+    Location: v('source'), Document_Library: v('drive'), File: v('file'), Table: v('table'),
+    Show_all: 'DateTime Format = ISO 8601' + (p.$orderby ? ` · Order By = ${p.$orderby}` : ''),
+    Settings: 'Pagination On, Threshold 5000',
+  };
+  return { type: 'Compose', inputs, runAfter: a.runAfter, description: 'Placeholder from the nerd helper: replace with the Excel card (see the inputs).' };
+}
+function placeholderPickers(actions, fixes = [], swaps = []) {
   for (const [name, a] of Object.entries(actions || {})) {
+    const h0 = a.inputs && a.inputs.host;
+    if (h0 && h0.connectionName === 'shared_excelonlinebusiness' && h0.operationId === 'GetItems'
+      && !['source', 'drive', 'file', 'table'].some(k => /^@(?!\{')/.test(String((a.inputs.parameters || {})[k] ?? '')))) {
+      actions[name] = excelSwap(name, a); swaps.push(name.replace(/_/g, ' '));
+      fixes.push(`${name.replace(/_/g, ' ')}: it imports as a placeholder card. Delete it, then + → Excel Online (Business) → List rows present in a table in the same spot, rename it exactly “${name.replace(/_/g, ' ')}”, and pick Location → Document Library → File → Table (the placeholder card lists your values). Show all → DateTime Format ISO 8601; Settings → Pagination On, 5000.`);
+      continue;
+    }
     const h = a.inputs && a.inputs.host, rule = h && PICKERS[h.operationId];
     if (rule && (!rule.conn || rule.conn === h.connectionName)) {
       const p = a.inputs.parameters || (a.inputs.parameters = {}); let changed = false;
@@ -56,8 +79,8 @@ function placeholderPickers(actions, fixes = []) {
       });
       if (changed) fixes.push(`${name.replace(/_/g, ' ')}: pick ${rule.what} again from the dropdowns (they import as placeholders so the import can save).`);
     }
-    placeholderPickers(a.actions, fixes);
-    if (a.else) placeholderPickers(a.else.actions, fixes);
+    placeholderPickers(a.actions, fixes, swaps);
+    if (a.else) placeholderPickers(a.else.actions, fixes, swaps);
   }
   return fixes;
 }
@@ -81,7 +104,7 @@ export function flowPackage(r, inputs, now = new Date()) {
   const missing = [...new Set([...s.missing, ...s.catchMissing])];
 
   const actions = JSON.parse(JSON.stringify({ Try: { ...s.tryOp, runAfter: {} }, Catch: s.catchScope }));
-  const pickFixes = placeholderPickers(actions);
+  const swaps = []; const pickFixes = placeholderPickers(actions, [], swaps);
   const conns = [...connectorsIn(actions)];
   const flowId = uuid();
   const apiRes = {}, connRes = {}, refs = {};
@@ -139,7 +162,7 @@ export function flowPackage(r, inputs, now = new Date()) {
   // Package notes: the placeholder fixes replace the paste-time picker notes for the same cards.
   const covered = new Set(pickFixes.map(n => n.split(':')[0]));
   const notes = [...pickFixes, ...s.notes.filter(n => !/pick|dropdown/i.test(n) || ![...covered].some(c => n.includes(c)))];
-  return { files, missing, notes, connectors: conns.map(c => CONNECTORS[c] || c), name };
+  return { files, missing, notes, swaps, connectors: conns.map(c => CONNECTORS[c] || c), name };
 }
 
 /* ---------- tiny zip writer (stored, no compression) ---------- */
