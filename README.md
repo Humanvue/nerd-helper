@@ -16,6 +16,8 @@ links to Microsoft Learn.
 
 **Copy actions** (experimental, recipe Preview): copies a whole Scope of actions as the JSON the *new* designer uses for copy/paste, so you can paste it with **+ → Paste an action**. Every recipe has a Try box (the whole flow after the trigger, with your values filled in) and a Catch box. Operation IDs and parameter keys match Microsoft's connector reference. Connector cards may ask you to pick your connection after pasting; calendar, OneNote notebook/section and sometimes Excel file pickers must be re-picked from their dropdowns (the card lists which).
 
+**Flow package** (experimental, recipe Preview): downloads the whole flow (Recurrence trigger + Try + Catch, your values filled in) as a .zip for **My flows → Import → Import Package (Legacy)**. The layout matches real exported packages. On import you choose Create as new or Update and pick your connections. Built in the browser tab; nothing is uploaded. Needs the Environment Maker role and isn't available if your admin forces new flows into Dataverse solutions.
+
 **Move settings** (header link): export your recipe values to a small JSON file at home and import it on your work computer. Attachments and chart data are never included.
 
 No build step. It's plain HTML/CSS/JS plus a tiny Cloudflare Worker for the AI endpoint.
@@ -60,6 +62,7 @@ the network, that's a local policy. Don't try to work around it.
 | `js/builder.js` | Sentence builder and plain-English matcher |
 | `js/errors.js` | Offline error library |
 | `js/clip.js` | Copy actions (experimental): pasteable Scope JSON for the new designer |
+| `js/flowpkg.js` | Flow package (experimental): Import Package (Legacy) .zip, built and zipped in the browser |
 | `js/attach.js` | In-browser text extraction for attachments (zip/Office XML, text PDFs) |
 | `wrangler.jsonc`, `worker/index.js`, `.assetsignore` | Workers config and entry (serves the site and `/api/ai`) |
 | `functions/api/ai.js` | Workers AI endpoint for Error Help Mode B and plain-English parsing |

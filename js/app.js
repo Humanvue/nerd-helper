@@ -5,6 +5,7 @@ import { ERRORS, matchErrors } from './errors.js';
 import { esc, fmt, resolve, renderDesigner, renderLegend, drawDeps, docLink, allNodes } from './designer.js';
 import { kindOf, extractText, loadImage, extractTables, tablesFromHtml, extractRows, parseDelimited, readFlowZip } from './attach.js';
 import { clipBlocks } from './clip.js';
+import { flowPackage, zip } from './flowpkg.js';
 import { emptySentence, renderSentence, matchPlain, sentenceMissing, sentenceToRecipe } from './builder.js';
 
 /* ---------------- state ---------------- */
@@ -225,19 +226,40 @@ function refreshPreview(r) {
 }
 
 /* ---------- Copy actions (experimental) ---------- */
-let CLIP = [];
+let CLIP = [], PKG = null;
+function pkgHTML(r, openImp) {
+  if (!PKG) return '';
+  const trg = r.nodes[0], hasHours = (trg.fields || []).some(f => f.id === 'hours'), hasTz = (trg.fields || []).some(f => f.id === 'tz');
+  const notes = [...PKG.notes];
+  if (hasHours && !hasTz) notes.unshift('Recurrence: the hour is read as UTC. Open the trigger → Time zone → pick yours (e.g. Eastern Standard Time).');
+  return `<div class="clip-b clip-pkg"><div><b>Whole flow: download a package (.zip)</b>
+      <div class="small muted">Trigger + Try + Catch in one file for <b>My flows → Import → Import Package (Legacy)</b>. Uses ${esc(PKG.connectors.join(', '))}.</div>
+      ${PKG.missing.length ? `<div class="small" style="color:#d92d2d">🔴 Fill in first: ${esc(PKG.missing.join(', '))}</div>` : ''}
+      ${notes.length ? `<div class="small"><b>After you import:</b><ul class="clip-notes">${notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul></div>` : ''}</div>
+    <div class="clip-act"><button class="btn sm pri" data-pkg="1" ${PKG.missing.length ? 'disabled' : ''}>⬇️ Download flow package</button></div></div>
+    <details class="clip-how clip-imp" ${openImp ? 'open' : ''}><summary><b>How to import (3 minutes)</b></summary><ol class="small">
+      <li>Power Automate → <b>My flows</b> → <b>Import</b> → <b>Import Package (Legacy)</b> → <b>Upload</b> → pick the .zip.</li>
+      <li>Under <b>Package content</b>, click the flow's <b>Import setup</b>: <b>Create as new</b> (recommended for a first try) or <b>Update</b> to overwrite a flow you already have. Save.</li>
+      <li>Under <b>Related resources</b>, click each connection (SharePoint, Outlook…) → <b>Select during import</b> → pick your connection → <b>Save</b>.</li>
+      <li><b>Import</b> → <b>Open flow</b>. Do the “After you import” fixes above, then <b>Save</b> → <b>Flow checker</b> → <b>Test</b>.</li>
+      <li>Try it on a <b>copy</b> first, not a live flow. “Update” replaces the whole flow.</li>
+      <li>Import blocked or errors? Use the Copy buttons below instead (or paste the error into Error Help). Nothing is lost.</li>
+    </ol></details>`;
+}
 function renderClip(r, inp) {
   const host = $('#clipcard'); if (!host) return;
   CLIP = clipBlocks(r, inp);
-  const open = host.querySelector('details.clip-how')?.open;
+  PKG = flowPackage(r, inp);
+  const open = host.querySelector('details.clip-how:not(.clip-imp)')?.open, openImp = host.querySelector('details.clip-imp')?.open;
   const blocks = CLIP.map(b => `<div class="clip-b"><div><b>${esc(b.title)}</b><div class="small muted">${esc(b.what)}</div>
       ${b.missing.length ? `<div class="small" style="color:#d92d2d">🔴 Fill in first: ${esc(b.missing.join(', '))}</div>` : ''}
       ${b.notes && b.notes.length ? `<div class="small"><b>After you paste:</b><ul class="clip-notes">${b.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul></div>` : ''}</div>
     <div class="clip-act"><button class="btn sm pri" data-clip="${b.id}" ${b.missing.length ? 'disabled' : ''}>📋 Copy ${esc(b.id === 'try' ? 'Try box' : 'Catch box')}</button>
       <details><summary class="small">Show the code</summary><textarea readonly class="clip-ta">${esc(b.json)}</textarea></details></div></div>`).join('');
-  host.innerHTML = `<h3>📋 Copy actions <span class="tag">experimental</span></h3>
-    <p class="small muted">Skip the typing: copy a whole box of actions and paste it into the <b>new</b> Power Automate designer. Built in this tab from your Inputs. Nothing is sent anywhere.
+  host.innerHTML = `<h3>📋 Copy actions &amp; flow package <span class="tag">experimental</span></h3>
+    <p class="small muted">Skip the typing: download the whole flow as a package to import, or copy a box of actions and paste it into the <b>new</b> Power Automate designer. Built in this tab from your Inputs. Nothing is sent anywhere.
 </p>
+    ${pkgHTML(r, openImp)}
     ${blocks}
     <details class="clip-how" ${open ? 'open' : ''}><summary><b>How to paste (2 minutes)</b></summary><ol class="small">
       <li>Create the flow and set up the trigger by hand (Guided Build chapter “Create the flow”). Save.</li>
@@ -1015,10 +1037,13 @@ function pageDocs() {
 
 /* ================= events ================= */
 document.addEventListener('click', async e => {
-  const t = e.target.closest('[data-copy],[data-clip],[data-view],[data-act],[data-recipe],[data-newtab],[data-ai],[data-wz],[data-wznav],[data-rmsrc],[data-gnav],[data-goto],[data-node],[data-tab],[data-err],[data-sb-add],[data-sb-rm],[data-recipe-link]');
+  const t = e.target.closest('[data-copy],[data-clip],[data-pkg],[data-view],[data-act],[data-recipe],[data-newtab],[data-ai],[data-wz],[data-wznav],[data-rmsrc],[data-gnav],[data-goto],[data-node],[data-tab],[data-err],[data-sb-add],[data-sb-rm],[data-recipe-link]');
   if (!t) return;
   const d = t.dataset;
   if (d.copy !== undefined) return copy(d.copy);
+  if (d.pkg) { const p = PKG; if (!p || p.missing.length) return;
+    const a = document.createElement('a'); a.href = URL.createObjectURL(zip(p.files)); a.download = `${p.name.replace(/[^\w]+/g, '-').replace(/^-|-$/g, '')}.zip`; a.click();
+    return toast('Downloaded ✓ Now: My flows → Import → Import Package (Legacy)'); }
   if (d.clip) { const b = CLIP.find(x => x.id === d.clip); if (b) copy(b.json, 'Copied ✓ Now in Power Automate: + → Paste an action'); return; }
   if (d.recipeLink) { S.recipeId = d.recipeLink; S.view = 'preview'; S.wzStep = 0; save(); return; }
   if (d.view) { S.view = d.view; save(); return route(); }

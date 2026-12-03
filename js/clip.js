@@ -174,17 +174,23 @@ function genericTry(r, R) {
   return { op, count, notes: [...notes] };
 }
 
+// Shared by Copy actions and the flow package: the filled-in Try and Catch scopes.
+export function buildScopes(r, inputs) {
+  const f = filler(r, inputs);
+  let tryOp = null, count = 0, notes = [];
+  if (r.id === 'suspense' && r.clipSrc) { tryOp = f.R(suspenseTry(r.clipSrc, inputs)); count = 16; }
+  else if (r.nodes.some(n => n.id === 'try')) { const g = genericTry(r, f.R); tryOp = g.op; count = g.count; notes = g.notes; }
+  const fc = filler(r, inputs); const catchScope = fc.R(catchOp());
+  return { tryOp, catchScope, count, notes, missing: [...f.missing], catchMissing: [...fc.missing], R: f.R };
+}
+
 // Returns [{ id, title, what, json, missing[], notes[] }] for a recipe.
 export function clipBlocks(r, inputs) {
+  const s = buildScopes(r, inputs);
   const out = [];
-  if (r.id === 'suspense' && r.clipSrc) {
-    const f = filler(r, inputs); const op = f.R(suspenseTry(r.clipSrc, inputs));
-    out.push({ id: 'try', title: 'Try box: the whole flow (16 actions)', what: 'Paste under the Recurrence trigger. Contains Today, Get items, the filters, the For each loop with the reminder email, and the watch list.', json: payload('Try', op), missing: [...f.missing], notes: [] });
-  } else if (r.nodes.some(n => n.id === 'try')) {
-    const f = filler(r, inputs); const g = genericTry(r, f.R);
-    out.push({ id: 'try', title: `Try box: the whole flow (${g.count} actions)`, what: 'Paste under the trigger. Everything after the trigger, with your values filled in.', json: payload('Try', g.op), missing: [...f.missing], notes: g.notes });
-  }
-  const f = filler(r, inputs); const op = f.R(catchOp());
-  out.push({ id: 'catch', title: 'Catch box: failure alert (4 actions)', what: 'Paste below the Try box (outside it). Emails you the failed step, the error and a run link, then marks the run Failed.', json: payload('Catch', op), missing: [...f.missing], notes: [] });
+  if (s.tryOp) out.push(r.id === 'suspense'
+    ? { id: 'try', title: `Try box: the whole flow (${s.count} actions)`, what: 'Paste under the Recurrence trigger. Contains Today, Get items, the filters, the For each loop with the reminder email, and the watch list.', json: payload('Try', s.tryOp), missing: s.missing, notes: [] }
+    : { id: 'try', title: `Try box: the whole flow (${s.count} actions)`, what: 'Paste under the trigger. Everything after the trigger, with your values filled in.', json: payload('Try', s.tryOp), missing: s.missing, notes: s.notes });
+  out.push({ id: 'catch', title: 'Catch box: failure alert (4 actions)', what: 'Paste below the Try box (outside it). Emails you the failed step, the error and a run link, then marks the run Failed.', json: payload('Catch', s.catchScope), missing: s.catchMissing, notes: [] });
   return out;
 }

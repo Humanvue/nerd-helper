@@ -1,0 +1,135 @@
+// EXPERIMENTAL "Download flow package": builds the .zip that Power Automate's
+// My flows → Import → Import Package (Legacy) accepts: the whole flow
+// (Recurrence trigger + Try + Catch) with your values filled in.
+// Layout copied from real exported packages (pnp/powerautomate-samples):
+//   manifest.json
+//   Microsoft.Flow/flows/manifest.json
+//   Microsoft.Flow/flows/<id>/definition.json | apisMap.json | connectionsMap.json
+// Everything is built in this browser tab. Nothing is uploaded.
+import { buildScopes } from './clip.js';
+
+const CONNECTORS = {
+  shared_sharepointonline: 'SharePoint', shared_office365: 'Office 365 Outlook',
+  shared_excelonlinebusiness: 'Excel Online (Business)', shared_office365groups: 'Office 365 Groups',
+  shared_office365users: 'Office 365 Users', shared_onenote: 'OneNote (Business)',
+};
+const uuid = () => (crypto.randomUUID ? crypto.randomUUID()
+  : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, c => (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16)));
+const list = s => String(s || '').split(',').map(x => x.trim()).filter(Boolean);
+
+// The recipe's first card is always Recurrence: turn its fields into a trigger.
+function recurrence(trg, R) {
+  const F = id => { const f = (trg.fields || []).find(x => x.id === id); return f ? R(String(f.v)).trim() : ''; };
+  const rec = { frequency: F('freq') || 'Day', interval: Number(F('int')) || 1 };
+  if (F('tz')) rec.timeZone = F('tz');
+  if (F('start')) rec.startTime = F('start');
+  const schedule = {};
+  if (F('hours')) schedule.hours = list(F('hours'));
+  if (F('wd')) schedule.weekDays = list(F('wd'));
+  if (Object.keys(schedule).length) rec.schedule = schedule;
+  return { Recurrence: { recurrence: rec, type: 'Recurrence' } };
+}
+
+// Every connector the actions use (host.connectionName), in first-seen order.
+function connectorsIn(obj, out = new Set()) {
+  if (Array.isArray(obj)) obj.forEach(x => connectorsIn(x, out));
+  else if (obj && typeof obj === 'object') {
+    if (obj.host && obj.host.connectionName) out.add(obj.host.connectionName);
+    Object.values(obj).forEach(x => connectorsIn(x, out));
+  }
+  return out;
+}
+
+// Returns { files: {path: text}, missing[], notes[], connectors[] } or null if the recipe can't be packaged.
+export function flowPackage(r, inputs, now = new Date()) {
+  const trg = r.nodes[0];
+  if (!trg || trg.search !== 'Recurrence') return null;
+  const s = buildScopes(r, inputs);
+  if (!s.tryOp) return null;
+  const missing = [...new Set([...s.missing, ...s.catchMissing])];
+
+  const actions = { Try: { ...s.tryOp, runAfter: {} }, Catch: s.catchScope };
+  const conns = [...connectorsIn(actions)];
+  const flowId = uuid();
+  const apiRes = {}, connRes = {}, refs = {};
+  conns.forEach(c => {
+    apiRes[c] = uuid(); connRes[c] = uuid();
+    refs[c] = { connectionName: `${c.replace(/_/g, '-')}-${uuid()}`, source: 'Embedded', id: `/providers/Microsoft.PowerApps/apis/${c}`, tier: 'NotSpecified' };
+  });
+  const name = r.flowName || r.name;
+
+  const definition = {
+    name: flowId, id: `/providers/Microsoft.Flow/flows/${flowId}`, type: 'Microsoft.Flow/flows',
+    properties: {
+      apiId: '/providers/Microsoft.PowerApps/apis/shared_logicflows',
+      displayName: name,
+      definition: {
+        $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+        contentVersion: '1.0.0.0',
+        parameters: { $connections: { defaultValue: {}, type: 'Object' }, $authentication: { defaultValue: {}, type: 'SecureObject' } },
+        triggers: recurrence(trg, s.R),
+        actions,
+        outputs: {},
+      },
+      connectionReferences: refs,
+      flowFailureAlertSubscribed: false,
+    },
+  };
+
+  const resources = {
+    [flowId]: { type: 'Microsoft.Flow/flows', suggestedCreationType: 'New', creationType: 'Existing, New, Update',
+      details: { displayName: name }, configurableBy: 'User', hierarchy: 'Root',
+      dependsOn: conns.flatMap(c => [apiRes[c], connRes[c]]) },
+  };
+  conns.forEach(c => {
+    const details = { displayName: CONNECTORS[c] || c };
+    resources[apiRes[c]] = { id: `/providers/Microsoft.PowerApps/apis/${c}`, name: c, type: 'Microsoft.PowerApps/apis',
+      suggestedCreationType: 'Existing', details, configurableBy: 'System', hierarchy: 'Child', dependsOn: [] };
+    resources[connRes[c]] = { type: 'Microsoft.PowerApps/apis/connections', suggestedCreationType: 'Existing', creationType: 'Existing',
+      details, configurableBy: 'User', hierarchy: 'Child', dependsOn: [apiRes[c]] };
+  });
+  const manifest = {
+    schema: '1.0',
+    details: { displayName: name, description: `Built by Kurt's super cool nerd helper (${r.name} recipe).`,
+      createdTime: now.toISOString(), packageTelemetryId: uuid(), creator: 'N/A', sourceEnvironment: '' },
+    resources,
+  };
+
+  const dir = `Microsoft.Flow/flows/${flowId}`;
+  const files = {
+    [`${dir}/apisMap.json`]: JSON.stringify(Object.fromEntries(conns.map(c => [c, apiRes[c]]))),
+    [`${dir}/connectionsMap.json`]: JSON.stringify(Object.fromEntries(conns.map(c => [c, connRes[c]]))),
+    [`${dir}/definition.json`]: JSON.stringify(definition, null, 2),
+    'Microsoft.Flow/flows/manifest.json': JSON.stringify({ packageSchemaVersion: '1.0', flowAssets: { assetPaths: [flowId] } }),
+    'manifest.json': JSON.stringify(manifest),
+  };
+  return { files, missing, notes: s.notes, connectors: conns.map(c => CONNECTORS[c] || c), name };
+}
+
+/* ---------- tiny zip writer (stored, no compression) ---------- */
+const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+const crc32 = b => { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+
+export function zip(files, when = new Date()) {
+  const enc = new TextEncoder();
+  const time = (when.getHours() << 11) | (when.getMinutes() << 5) | (when.getSeconds() >> 1);
+  const date = ((when.getFullYear() - 1980) << 9) | ((when.getMonth() + 1) << 5) | when.getDate();
+  const parts = [], central = []; let offset = 0;
+  for (const [path, text] of Object.entries(files)) {
+    const name = enc.encode(path), data = enc.encode(text), crc = crc32(data);
+    const lh = new DataView(new ArrayBuffer(30));
+    [[0, 0x04034b50, 4], [4, 20, 2], [6, 0x0800, 2], [8, 0, 2], [10, time, 2], [12, date, 2], [14, crc, 4], [18, data.length, 4], [22, data.length, 4], [26, name.length, 2], [28, 0, 2]]
+      .forEach(([o, v, n]) => (n === 4 ? lh.setUint32(o, v, true) : lh.setUint16(o, v, true)));
+    const ch = new DataView(new ArrayBuffer(46));
+    [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [8, 0x0800, 2], [10, 0, 2], [12, time, 2], [14, date, 2], [16, crc, 4], [20, data.length, 4], [24, data.length, 4], [28, name.length, 2], [30, 0, 2], [32, 0, 2], [34, 0, 2], [36, 0, 2], [38, 0, 4], [42, offset, 4]]
+      .forEach(([o, v, n]) => (n === 4 ? ch.setUint32(o, v, true) : ch.setUint16(o, v, true)));
+    parts.push(new Uint8Array(lh.buffer), name, data);
+    central.push(new Uint8Array(ch.buffer), name);
+    offset += 30 + name.length + data.length;
+  }
+  const cdSize = central.reduce((a, b) => a + b.length, 0), count = Object.keys(files).length;
+  const end = new DataView(new ArrayBuffer(22));
+  [[0, 0x06054b50, 4], [4, 0, 2], [6, 0, 2], [8, count, 2], [10, count, 2], [12, cdSize, 4], [16, offset, 4], [20, 0, 2]]
+    .forEach(([o, v, n]) => (n === 4 ? end.setUint32(o, v, true) : end.setUint16(o, v, true)));
+  return new Blob([...parts, ...central, new Uint8Array(end.buffer)], { type: 'application/zip' });
+}
