@@ -305,3 +305,7 @@ details.alt summary{color:var(--pa);cursor:pointer}
 .paste-box{min-height:54px;border:2px dashed #b5b5b5;border-radius:8px;padding:8px 10px;margin-top:8px;background:#fff;font-size:12px;overflow:hidden;max-height:80px}
 .paste-box:empty::before{content:attr(data-ph);color:var(--muted)}
 .on-map select{width:100%}.on-map td{vertical-align:top}
+.lb-box.plan{border-left-color:#8a8886}.lb-k.plan{border-color:#8a8886}
+.mt-wrap{max-height:340px;overflow:auto;border:1px solid var(--line);border-radius:6px}
+.mt input{font:inherit;font-size:12px;padding:2px 4px;border:1px solid var(--line);border-radius:4px;width:100%}
+.mt td{padding:2px 6px}.mt th{position:sticky;top:0;background:#fff}

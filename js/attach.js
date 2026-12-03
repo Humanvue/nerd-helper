@@ -188,3 +188,58 @@ export async function extractTables(file, kind) {
   if (kind === 'pdf') throw new Error('PDFs do not keep table structure. Export the page as Word (.docx), or copy the table in OneNote and paste it below.');
   throw new Error('Use Word (.docx), Excel, PowerPoint, CSV, an .mht/.htm export, or paste the table.');
 }
+
+/* ---------- full table rows (for Line & Block: Positions exports and MTOE/TDA documents) ---------- */
+const colIdx = ref => { const m = /^([A-Z]+)/.exec(ref || ''); let n = 0; if (m) for (const ch of m[1]) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; };
+async function xlsxSheets(buf) {
+  const f = await unzip(buf, n => n === 'xl/sharedStrings.xml' || /^xl\/worksheets\/sheet\d+\.xml$/.test(n));
+  const ss = f['xl/sharedStrings.xml'] ? byTag(xml(f['xl/sharedStrings.xml']), 'si').map(si => byTag(si, 't').map(t => t.textContent).join('')) : [];
+  return Object.keys(f).filter(n => n.startsWith('xl/worksheets/')).sort((a, b) => num(a) - num(b)).map(n => byTag(xml(f[n]), 'row').slice(0, 3000).map(r => {
+    const row = [];
+    byTag(r, 'c').forEach((c, i) => {
+      const v = c.getElementsByTagName('v')[0], t = c.getAttribute('t');
+      const val = t === 's' && v ? ss[+v.textContent] ?? '' : t === 'inlineStr' ? byTag(c, 't').map(x => x.textContent).join('') : v ? v.textContent : '';
+      const at = c.getAttribute('r') ? colIdx(c.getAttribute('r')) : i; row[at] = String(val).trim();
+    });
+    return Array.from(row, x => x ?? '');
+  }));
+}
+// Simple CSV/TSV parser with quotes.
+export function parseDelimited(text) {
+  text = text.replace(/^﻿/, '').replace(/\s+$/, '');
+  if (!text) return [];
+  const first = text.split(/\r?\n/)[0];
+  const sep = first.split('\t').length > first.split(',').length ? '\t' : ',';
+  const rows = []; let row = [], cell = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (ch === '"') q = false; else cell += ch; continue; }
+    if (ch === '"' && cell === '') q = true;
+    else if (ch === sep) { row.push(cell); cell = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+    else cell += ch;
+  }
+  row.push(cell); rows.push(row);
+  return rows.map(r => r.map(c => c.trim()));
+}
+// Returns the biggest table in the file as an array of rows (arrays of strings).
+export async function extractRows(file, kind) {
+  const n = file.name.toLowerCase();
+  if (kind === 'pdf') throw new Error('PDFs do not keep rows and columns. Use the Excel version (FMSWeb can export to Excel), or copy the table from the PDF into Excel and save it.');
+  if (kind === 'legacy') throw new Error('Old .xls/.doc format. Open it and Save As .xlsx or .docx.');
+  if (n.endsWith('.iqy')) throw new Error('That is a SharePoint “Export to Excel” query file, not the data. In the list use Export → Export to CSV instead.');
+  if (kind === 'text') return parseDelimited(await file.text());
+  const buf = await file.arrayBuffer();
+  let tables = [];
+  if (kind === 'xlsx') tables = await xlsxSheets(buf);
+  else if (kind === 'docx') {
+    const f = await unzip(buf, x => x === 'word/document.xml');
+    tables = byTag(xml(f['word/document.xml'] || ''), 'w:tbl').map(t => byTag(t, 'w:tr').map(r => cellText(r, 'w:tc', 'w:t')));
+  } else if (kind === 'pptx') {
+    const f = await unzip(buf, x => /^ppt\/slides\/slide\d+\.xml$/.test(x));
+    Object.keys(f).forEach(k => byTag(xml(f[k]), 'a:tbl').forEach(t => tables.push(byTag(t, 'a:tr').map(r => cellText(r, 'a:tc', 'a:t')))));
+  } else throw new Error('Use Excel (.xlsx), Word (.docx), PowerPoint (.pptx), or CSV.');
+  tables = tables.map(t => t.filter(r => r.some(c => c)));
+  if (!tables.length || !tables.some(t => t.length)) throw new Error('No table found in this file.');
+  return tables.sort((a, b) => b.length - a.length)[0];
+}

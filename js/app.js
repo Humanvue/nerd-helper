@@ -3,7 +3,7 @@ import { DOCS, PORTAL, CATALOG, AVAIL, GLOSSARY } from './catalog.js';
 import { RECIPES, getRecipe, LB_VIEW_JSON } from './recipes.js';
 import { ERRORS, matchErrors } from './errors.js';
 import { esc, fmt, resolve, renderDesigner, renderLegend, drawDeps, docLink, allNodes } from './designer.js';
-import { kindOf, extractText, loadImage, extractTables, tablesFromHtml } from './attach.js';
+import { kindOf, extractText, loadImage, extractTables, tablesFromHtml, extractRows, parseDelimited } from './attach.js';
 import { emptySentence, renderSentence, matchPlain, sentenceMissing, sentenceToRecipe } from './builder.js';
 
 /* ---------------- state ---------------- */
@@ -595,32 +595,98 @@ const LB_SAMPLE = [
   ['Armorer', '103-02', 2, 'E4', '', 'Vacant'],
 ].map(([Title, PosID, Level, AuthGrade, Occupant, Status]) => ({ Title, PosID, Level, AuthGrade, Occupant: Occupant.startsWith('Departed') ? '' : Occupant, Status }));
 
-function lbParse(text) {
-  text = text.replace(/^﻿/, '').trim();
-  if (!text) return [];
-  const first = text.split(/\r?\n/)[0];
-  const sep = first.split('\t').length > first.split(',').length ? '\t' : ',';
-  const rows = []; let row = [], cell = '', q = false;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (q) { if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (ch === '"') q = false; else cell += ch; continue; }
-    if (ch === '"' && cell === '') q = true;
-    else if (ch === sep) { row.push(cell); cell = ''; }
-    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
-    else cell += ch;
-  }
-  row.push(cell); rows.push(row);
-  const head = rows.shift().map(h => h.trim().toLowerCase().replace(/[^a-z]/g, ''));
-  const col = (...names) => head.findIndex(h => names.includes(h));
-  const ix = { Title: col('title', 'position', 'positiontitle'), PosID: col('posid', 'paraline', 'para'), Level: col('level'), AuthGrade: col('authgrade', 'grade'), Occupant: col('occupant'), Status: col('status') };
-  if (ix.Title < 0 || ix.Level < 0) throw new Error('Need at least Title and Level columns. Found: ' + head.join(', '));
-  return rows.filter(r => r.some(c => c.trim())).map(r => {
-    const o = {}; for (const [k, i] of Object.entries(ix)) o[k] = i < 0 ? '' : (r[i] || '').trim();
+// rows = arrays of strings, header row somewhere in the first 15 rows.
+function lbFromRows(rows) {
+  const norm = h => String(h || '').toLowerCase().replace(/[^a-z]/g, '');
+  const hi = rows.slice(0, 15).findIndex(r => r.map(norm).includes('level') && r.map(norm).some(h => ['title', 'position', 'positiontitle'].includes(h)));
+  if (hi < 0) throw new Error('Need at least Title and Level columns. This looks like an MTOE/TDA, not a Positions export? Use box 3 below. Found: ' + (rows[0] || []).filter(Boolean).join(', '));
+  const head = rows[hi].map(norm), col = (...n) => head.findIndex(h => n.includes(h));
+  const ix = { Title: col('title', 'position', 'positiontitle'), PosID: col('posid', 'paraline', 'para'), Level: col('level'), AuthGrade: col('authgrade', 'grade'), Occupant: col('occupant'), Status: col('status'), Sort: col('sort', 'order') };
+  return rows.slice(hi + 1).filter(r => r.some(c => String(c).trim())).map(r => {
+    const o = {}; for (const [k, i] of Object.entries(ix)) o[k] = i < 0 ? '' : String(r[i] ?? '').trim();
     o.Level = parseInt(o.Level, 10) || 0; return o;
   });
 }
+const lbParse = text => lbFromRows(parseDelimited(text));
+
+/* ---- MTOE / TDA → Positions rows (Level guessed, all editable) ---- */
+let MT = null; // { name, slots: [{Title, PosID, Level, AuthGrade}] }  memory only
+const RANK_GRADE = { PVT: 'E1', PV1: 'E1', PV2: 'E2', PFC: 'E3', SPC: 'E4', CPL: 'E4', SGT: 'E5', SSG: 'E6', SFC: 'E7', MSG: 'E8', '1SG': 'E8', SGM: 'E9', CSM: 'E9', WO1: 'W1', CW2: 'W2', CW3: 'W3', CW4: 'W4', CW5: 'W5', '2LT': 'O1', '1LT': 'O2', CPT: 'O3', MAJ: 'O4', LTC: 'O5', COL: 'O6' };
+const toGrade = g => { const x = String(g || '').toUpperCase().replace(/\s/g, ''); if (/^[EOW]-?\d$/.test(x)) return x.replace('-', ''); if (/^0\d$/.test(x)) return 'O' + x[1]; return RANK_GRADE[x] || x; };
+function leaderTier(t) {
+  t = t.toLowerCase();
+  if (/\b(commander|cdr|commanding officer)\b/.test(t) && !/deputy|executive/.test(t)) return 0;
+  if (/executive officer|\bxo\b|first sergeant|\b1sg\b|command sergeant major|\bcsm\b|deputy/.test(t)) return 1;
+  if (/platoon leader|\bpl\b|\boic\b|officer in charge|section leader|detachment (commander|leader)|team chief.*officer/.test(t)) return 2;
+  if (/platoon sergeant|\bpsg\b|section sergeant|ncoic|operations sergeant|\bsgm\b|sergeant major/.test(t)) return 3;
+  if (/squad leader|section chief|team chief|\bsl\b|crew chief|shift (leader|supervisor)|supervisor|\bnco\b/.test(t)) return 4;
+  if (/team leader|\btl\b|fire team/.test(t)) return 5;
+  return 9;
+}
+function mtoeFromRows(rows) {
+  const norm = h => String(h || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const score = r => r.map(norm).filter(h => /^(para|paragraph|paraln|paraline|line|ln|lin|lineno|posid|title|dutytitle|positiontitle|position|description|grade|gr|rank|auth|authorized|req|required|qty)$/.test(h)).length;
+  let hi = 0, best = -1; rows.slice(0, 20).forEach((r, i) => { const sc = score(r); if (sc > best) { best = sc; hi = i; } });
+  if (best < 2) throw new Error('Could not find the header row. It needs columns like Para, Line, Duty Title, Grade (and AUTH/REQ if lines have more than one slot).');
+  const head = rows[hi].map(norm), find = re => head.findIndex(h => re.test(h));
+  const c = { pl: find(/^(paraln|paraline|posid|parline)$/), para: find(/^(para|paragraph)$/), line: find(/^(line|ln|lin|lineno|linenumber)$/), title: find(/^(dutytitle|positiontitle|title|position|description|duty)$/),
+    grade: find(/^(grade|gr|rank|authgrade|grd)$/), auth: find(/^(auth|authorized|authqty|qty|quantity)$/), req: find(/^(req|required|reqqty)$/) };
+  if (c.title < 0) throw new Error('No title column found (Duty Title / Position / Title).');
+  const lines = [];
+  rows.slice(hi + 1).forEach(r => {
+    const title = String(r[c.title] || '').trim(); if (!title) return;
+    const pid = c.pl >= 0 ? String(r[c.pl] || '').trim() : [c.para >= 0 ? String(r[c.para] || '').trim() : '', c.line >= 0 ? String(r[c.line] || '').trim().padStart(2, '0') : ''].filter(Boolean).join('-');
+    const q = parseInt(c.auth >= 0 ? r[c.auth] : c.req >= 0 ? r[c.req] : '1', 10);
+    const qty = isNaN(q) ? 1 : Math.max(0, Math.min(50, q));
+    if (qty) lines.push({ Title: title, PosID: pid, AuthGrade: toGrade(c.grade >= 0 ? r[c.grade] : ''), qty, para: pid.split(/[-\s]/)[0] });
+  });
+  if (!lines.length) throw new Error('No positions found under the header row.');
+  // Level guess per line: leader stack per paragraph; the first paragraph is the HQ.
+  let firstPara = lines[0].para, stack = [], cur = null;
+  lines.forEach(ln => {
+    if (ln.para !== cur) { cur = ln.para; stack = []; }
+    const base = ln.para === firstPara ? 0 : 1, t = leaderTier(ln.Title);
+    if (t < 9) { while (stack.length && stack[stack.length - 1] >= t) stack.pop(); stack.push(t); ln.Level = base + stack.length - 1 + (base === 0 && t > 0 && !stack.includes(0) ? 1 : 0); }
+    else ln.Level = base + stack.length;
+    if (base === 1 && ln.Level === 0) ln.Level = 1;
+  });
+  return mtExpand(lines);
+}
+// Expand AUTH > 1 into slots and spread them across their leaders (2 SL + 4 TL → 2 TL under each SL).
+function mtExpand(lines) {
+  const slots = [];
+  lines.forEach((ln, i) => {
+    let p = i - 1; while (p >= 0 && lines[p].Level >= ln.Level) p--;
+    ln.slots = Array.from({ length: ln.qty }, (_, k) => ({ Title: ln.Title, PosID: ln.qty > 1 ? `${ln.PosID}-${k + 1}` : ln.PosID, AuthGrade: ln.AuthGrade, Level: ln.Level, kids: [] }));
+    if (p < 0) slots.push(...ln.slots);
+    else { const ps = lines[p].slots; ln.slots.forEach((sl, k) => ps[Math.floor(k * ps.length / ln.slots.length)].kids.push(sl)); }
+  });
+  const out = []; const walk = sl => { out.push(sl); sl.kids.forEach(walk); };
+  slots.forEach(walk);
+  return out.map((sl, i) => ({ Title: sl.Title, PosID: sl.PosID, Level: sl.Level, AuthGrade: sl.AuthGrade, Sort: (i + 1) * 10 }));
+}
+function mtRender() {
+  const el = $('#mtout'); if (!el) return;
+  if (!MT) { el.innerHTML = ''; return; }
+  el.innerHTML = `<div class="small muted" style="margin:8px 0">${MT.slots.length} slots from <b>${esc(MT.name)}</b>. Fix any Level that looks wrong: 0 = commander, each step down is +1. The chart below updates as you type.</div>
+  <div class="mt-wrap"><table class="lg mt"><tr><th>Sort</th><th>PosID</th><th>Title</th><th>Grade</th><th>Level</th></tr>${MT.slots.map((r, i) => `<tr><td class="small muted">${r.Sort}</td><td>${esc(r.PosID)}</td><td><input data-mt="${i}" data-k="Title" value="${esc(r.Title)}"></td><td><input data-mt="${i}" data-k="AuthGrade" value="${esc(r.AuthGrade)}" style="width:52px"></td>
+    <td><input type="number" min="0" max="9" data-mt="${i}" data-k="Level" value="${r.Level}" style="width:52px;margin-left:${r.Level * 10}px"></td></tr>`).join('')}</table></div>
+  <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button class="btn pri sm" data-act="mtcopy">📋 Copy rows for SharePoint</button><button class="btn sm" data-act="mtclear">Clear</button></div>
+  <p class="small muted">Paste into the Positions list with <b>Edit in grid view</b> (click the first Title cell → Ctrl+V). Columns: Title, PosID, Level, AuthGrade, Sort. Add DODIDs after. Sort keeps each team under the right leader when a line has AUTH 2+.</p>`;
+}
+function mtChart() { LB = { rows: MT.slots.map(r => ({ ...r, Occupant: '', Status: 'Skeleton' })), title: (($('#lbtitle')?.value || '').trim()) || MT.name.replace(/\.\w+$/, '') + ' (skeleton)' }; lbRender(); }
+async function mtLoad(f) {
+  try { const rows = await extractRows(f, kindOf(f)); MT = { name: f.name, slots: mtoeFromRows(rows) }; $('#mterr').innerHTML = ''; mtRender(); mtChart(); }
+  catch (e) { MT = null; $('#mterr').innerHTML = `<div class="note bad">${esc(e.message)}</div>`; mtRender(); }
+}
+async function lbFile(f) {
+  const title = ($('#lbtitle')?.value || '').trim() || f.name.replace(/\.\w+$/, '');
+  try { const rows = lbFromRows(await extractRows(f, kindOf(f))); if (!rows.length) throw new Error('No rows found.'); LB = { rows, title }; $('#lberr').innerHTML = ''; }
+  catch (e) { LB = null; $('#lberr').innerHTML = `<div class="note bad">${esc(e.message)}</div>`; }
+  lbRender();
+}
 function lbTree(rows) {
-  const sorted = rows.some(r => r.PosID) ? [...rows].sort((a, b) => a.PosID.localeCompare(b.PosID, undefined, { numeric: true })) : rows;
+  const sorted = rows.some(r => r.Sort !== undefined && r.Sort !== '') ? [...rows].sort((a, b) => (+a.Sort || 0) - (+b.Sort || 0)) : rows.some(r => r.PosID) ? [...rows].sort((a, b) => a.PosID.localeCompare(b.PosID, undefined, { numeric: true })) : rows;
   const roots = [], stack = [];
   sorted.forEach(r => {
     const n = { ...r, kids: [] };
@@ -630,10 +696,10 @@ function lbTree(rows) {
   });
   return roots;
 }
-function lbColor(st) { return st === 'Filled' ? 'ok' : (st === 'Vacant' || /^Departed/.test(st) || !st) ? 'bad' : 'warn'; }
+function lbColor(st) { return st === 'Skeleton' ? 'plan' : st === 'Filled' ? 'ok' : (st === 'Vacant' || /^Departed/.test(st) || !st) ? 'bad' : 'warn'; }
 function lbBox(n) {
   return `<div class="lb-box ${lbColor(n.Status)}"><b>${esc(n.Title)}</b><span class="lb-id">${esc([n.PosID, n.AuthGrade].filter(Boolean).join(' · '))}</span>
-    <span class="lb-occ">${n.Occupant ? esc(n.Occupant) : '<i>VACANT</i>'}</span>${n.Status && n.Status !== 'Filled' && n.Status !== 'Vacant' ? `<span class="lb-st">${esc(n.Status)}</span>` : ''}</div>`;
+    ${n.Status === 'Skeleton' ? '' : `<span class="lb-occ">${n.Occupant ? esc(n.Occupant) : '<i>VACANT</i>'}</span>`}${n.Status && !['Filled', 'Vacant', 'Skeleton'].includes(n.Status) ? `<span class="lb-st">${esc(n.Status)}</span>` : ''}</div>`;
 }
 function lbNode(n) {
   if (!n.kids.length) return `<li>${lbBox(n)}</li>`;
@@ -643,8 +709,8 @@ function lbNode(n) {
 function lbRender() {
   const box = $('#lbout'); if (!box) return;
   if (!LB) { box.innerHTML = '<p class="small" style="color:var(--muted)">No chart loaded.</p>'; return; }
-  const c = { ok: 0, warn: 0, bad: 0 }; LB.rows.forEach(r => c[lbColor(r.Status)]++);
-  box.innerHTML = `<div id="lbchart"><div class="lb-head"><h2>${esc(LB.title)}</h2><span class="small">${LB.rows.length} slots · <span class="lb-k ok">${c.ok} filled</span> <span class="lb-k warn">${c.warn} mismatch</span> <span class="lb-k bad">${c.bad} vacant/departed</span> · as of ${new Date().toLocaleDateString()}</span></div>
+  const c = { ok: 0, warn: 0, bad: 0, plan: 0 }; LB.rows.forEach(r => c[lbColor(r.Status)]++);
+  box.innerHTML = `<div id="lbchart"><div class="lb-head"><h2>${esc(LB.title)}</h2><span class="small">${LB.rows.length} slots · ${c.plan ? `authorized structure (no names yet)` : `<span class="lb-k ok">${c.ok} filled</span> <span class="lb-k warn">${c.warn} mismatch</span> <span class="lb-k bad">${c.bad} vacant/departed</span>`} · as of ${new Date().toLocaleDateString()}</span></div>
     <div class="lb-tree"><ul>${lbTree(LB.rows).map(lbNode).join('')}</ul></div></div>`;
 }
 function lbLoad(text, title) {
@@ -653,7 +719,7 @@ function lbLoad(text, title) {
   lbRender();
 }
 function pageLineBlock() {
-  app().innerHTML = `<div class="page"><h1>Line & Block</h1><p class="lead">🟩 Army / work. Two tools for the <a href="#/wizard" data-recipe-link="lineblock">Living Line & Block recipe</a>.</p>
+  app().innerHTML = `<div class="page"><h1>Line & Block</h1><p class="lead">🟩 Army / work. Three tools for the <a href="#/wizard" data-recipe-link="lineblock">Living Line & Block recipe</a>. Files are read in this browser tab only. Nothing is saved or sent.</p>
   <div class="grid2 no-print">
     <div class="card"><h3 style="margin-top:0">1 · SharePoint view format (live chart)</h3>
       <p class="small">In your Positions list: view menu → <b>Format current view → Advanced mode</b> → paste → <b>Save</b>. Green = filled, amber = grade mismatch, red = vacant or departed. Rows indent by <b>Level</b>.</p>
@@ -661,14 +727,20 @@ function pageLineBlock() {
       <details style="margin-top:8px"><summary class="small">Show JSON</summary><pre class="lb-json">${esc(LB_VIEW_JSON)}</pre></details></div>
     <div class="card"><h3 style="margin-top:0">2 · Printable chart (for briefings)</h3>
       <div class="note">🔒 <b>Stays in this browser tab.</b> Nothing is saved or sent anywhere; reload and it's gone. Names are PII: only load real data on your government computer.</div>
-      <p class="small">Positions list → <b>Export → Export to CSV</b> → load it here. Needs Title and Level; uses PosID, AuthGrade, Occupant, Status if present.</p>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><input type="file" id="lbfile" accept=".csv,.tsv,.txt">
+      <p class="small">Positions list → <b>Export → Export to CSV</b> → load it here. Excel, Word or PowerPoint tables work too. Needs Title and Level; uses PosID, AuthGrade, Occupant, Status if present.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><input type="file" id="lbfile" accept=".csv,.tsv,.txt,.xlsx,.xlsm,.docx,.pptx">
         <input id="lbtitle" placeholder="Chart title, e.g. A Co, 1-23 IN" style="flex:1;min-width:180px"></div>
       <textarea id="lbpaste" class="ta" rows="3" placeholder="…or paste rows copied from the list/Excel (with the header row)" style="margin-top:8px;width:100%"></textarea>
       <div style="display:flex;gap:8px;margin-top:8px"><button class="btn sm" data-act="lbpaste">Draw from paste</button><button class="btn sm" data-act="lbsample">Show sample (fake data)</button>
         <button class="btn sm" data-act="lbclear">Clear</button><button class="btn pri sm" data-act="lbprint">🖨 Print / Save as PDF</button></div>
       <div id="lberr"></div></div>
   </div>
+  <div class="card no-print" style="margin-top:16px"><h3 style="margin-top:0">3 · Build the Positions list from your MTOE / TDA</h3>
+    <p class="small">Skip the typing in recipe step 2. Attach the MTOE/TDA as <b>Excel</b> (FMSWeb can export it), Word, or CSV. It reads Para, Line, Duty Title, Grade and AUTH (a line with AUTH 3 becomes 3 slots), guesses each slot's <b>Level</b>, and draws the skeleton below. Name columns are ignored.</p>
+    <div class="note">🔒 Read in this browser tab only, never saved or sent. Handle the document per its marking, and only open it on your government computer.</div>
+    <div class="drop att" id="mtdrop"><div>📎 <b>Add the MTOE / TDA</b>: drop here or <label class="btn sm"><input type="file" id="mtfile" hidden accept=".xlsx,.xlsm,.docx,.pptx,.csv,.tsv,.txt,.pdf,.xls">choose a file</label>
+      <br><span class="small muted">Excel works best. PDFs lose their columns, so open the PDF, copy the table into Excel, and save.</span></div></div>
+    <div id="mterr"></div><div id="mtout"></div></div>
   <div class="card lb-card" style="margin-top:16px"><div id="lbout"></div></div></div>`;
   lbRender();
 }
@@ -714,6 +786,8 @@ document.addEventListener('click', async e => {
     case 'lbcopy': return copy(LB_VIEW_JSON);
     case 'lbsample': LB = { rows: LB_SAMPLE.map(r => ({ ...r })), title: ($('#lbtitle')?.value || '').trim() || 'Sample Company (fake data)' }; return lbRender();
     case 'lbpaste': return lbLoad($('#lbpaste').value, ($('#lbtitle')?.value || '').trim());
+    case 'mtcopy': return copy(['Title\tPosID\tLevel\tAuthGrade\tSort', ...MT.slots.map(r => [r.Title, r.PosID, r.Level, r.AuthGrade, r.Sort].join('\t'))].join('\n'));
+    case 'mtclear': MT = null; LB = null; $('#mterr').innerHTML = ''; mtRender(); return lbRender();
     case 'lbclear': LB = null; $('#lbpaste').value = ''; $('#lbfile').value = ''; $('#lberr').innerHTML = ''; return lbRender();
     case 'lbprint': if (!LB) return toast('Load a chart first'); return window.print();
     case 'sheet': { const b = new Blob([buildSheet(r)], { type: 'text/plain' }); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = r.name.replace(/\W+/g, '-') + '-build-sheet.txt'; a.click(); return; }
@@ -761,6 +835,7 @@ document.addEventListener('input', e => {
     if (t.tagName === 'SELECT') route();
     return;
   }
+  if (d.mt !== undefined && MT) { const r = MT.slots[+d.mt]; r[d.k] = d.k === 'Level' ? Math.max(0, parseInt(t.value, 10) || 0) : t.value; if (d.k === 'Level') t.style.marginLeft = r.Level * 10 + 'px'; return mtChart(); }
   if (d.atttxt !== undefined) { atts()[+d.atttxt].text = t.value; if (onErrors()) errAttChanged(); return; }
   if (t.id === 'errtxt') { t.className = 'ta ' + (t.value ? 'st-user' : ''); return errAttChanged(); }
   if (d.sb) {
@@ -779,10 +854,9 @@ document.addEventListener('change', e => {
   if (e.target.id === 'onpick') { pickTable(+e.target.value); return renderMatch(); }
   if (e.target.dataset.onmap !== undefined) { ONT.map[+e.target.dataset.onmap].f = e.target.value; return renderMatch(); }
   if (e.target.id === 'attfile') { addFiles([...e.target.files]); e.target.value = ''; return; }
+  if (e.target.id === 'mtfile' && e.target.files[0]) { mtLoad(e.target.files[0]); e.target.value = ''; return; }
   if (e.target.id !== 'lbfile' || !e.target.files[0]) return;
-  const f = e.target.files[0], rd = new FileReader();
-  rd.onload = () => lbLoad(rd.result, ($('#lbtitle')?.value || '').trim() || f.name.replace(/\.\w+$/, ''));
-  rd.readAsText(f);
+  lbFile(e.target.files[0]);
 });
 
 document.addEventListener('paste', e => {
@@ -796,8 +870,9 @@ document.addEventListener('paste', e => {
   const files = [...e.clipboardData.files]; if (!files.length) return;
   e.preventDefault(); addFiles(files);
 });
-document.addEventListener('dragover', e => { const z = e.target.closest && e.target.closest('#attdrop, #ondrop'); if (z) { e.preventDefault(); z.classList.add('over'); } });
-document.addEventListener('dragleave', e => { const z = e.target.closest && e.target.closest('#attdrop, #ondrop'); if (z) z.classList.remove('over'); });
+document.addEventListener('dragover', e => { const z = e.target.closest && e.target.closest('#attdrop, #ondrop, #mtdrop'); if (z) { e.preventDefault(); z.classList.add('over'); } });
+document.addEventListener('dragleave', e => { const z = e.target.closest && e.target.closest('#attdrop, #ondrop, #mtdrop'); if (z) z.classList.remove('over'); });
+document.addEventListener('drop', e => { const o = e.target.closest && e.target.closest('#mtdrop'); if (o) { e.preventDefault(); o.classList.remove('over'); if (e.dataTransfer.files[0]) mtLoad(e.dataTransfer.files[0]); } });
 document.addEventListener('drop', e => { const o = e.target.closest && e.target.closest('#ondrop'); if (o) { e.preventDefault(); o.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) extractTables(f, kindOf(f)).then(setTables, er => { ONT = { tables: [], pick: 0, map: [], err: er.message }; }).then(renderMatch); return; } });
 document.addEventListener('drop', e => { const z = e.target.closest && e.target.closest('#attdrop'); if (!z) return; e.preventDefault(); z.classList.remove('over'); addFiles([...e.dataTransfer.files]); });
 

@@ -1322,14 +1322,14 @@ function lineBlockRecipe() {
   const ALL = ['trg', 'ros', 'pos', 'gm', 'loop', 'find', 'occ', 'st', 'c', 'upd', 'ids', 'uns', 'mon', 'tbl', 'mail'];
   const upTo = id => ALL.slice(0, ALL.indexOf(id) + 1);
 
-  add({ ch: 0, screen: 'sp', sp: 'cols', spCols: ['Title', 'PosID', 'Level', 'AuthGrade', 'DODID', 'Occupant', 'Status'],
-    spTypes: ['Position title, e.g. Platoon Sergeant', 'Para-Line, e.g. 101-03 (text)', 'Number: 0 = CDR, 1 = next tier…', 'Text, e.g. E7', 'Text: who is slotted (S1 fills)', 'Text (flow fills)', 'Text (flow fills)'], target: '.sp-cols', title: 'Create the “{{posList}}” list',
+  add({ ch: 0, screen: 'sp', sp: 'cols', spCols: ['Title', 'PosID', 'Level', 'AuthGrade', 'Sort', 'DODID', 'Occupant', 'Status'],
+    spTypes: ['Position title, e.g. Platoon Sergeant', 'Para-Line, e.g. 101-03 (text)', 'Number: 0 = CDR, 1 = next tier…', 'Text, e.g. E7', 'Number: chart order', 'Text: who is slotted (S1 fills)', 'Text (flow fills)', 'Text (flow fills)'], target: '.sp-cols', title: 'Create the “{{posList}}” list',
     text: 'This is the skeleton from your MTOE/TDA: one row per slot, whether or not someone fills it.',
-    do: ['**+ New → List → Blank list** → [[v:{{posList}}]]', 'Text columns: [[v:PosID]] [[v:AuthGrade]] [[v:DODID]] [[v:Occupant]] [[v:Status]]', 'Number column: [[v:Level]]'],
+    do: ['**+ New → List → Blank list** → [[v:{{posList}}]]', 'Text columns: [[v:PosID]] [[v:AuthGrade]] [[v:DODID]] [[v:Occupant]] [[v:Status]]', 'Number columns: [[v:Level]] [[v:Sort]]'],
     why: 'Slots are permanent; people move. Keeping them apart is what makes the chart “living”.' });
   add({ ch: 0, screen: 'sp', sp: 'grid', target: '[data-sp="grid"]', title: 'Load your slots',
-    do: ['Put the MTOE/TDA slots in Excel: Title, PosID, Level, AuthGrade, DODID', '**Sort by PosID** (para-line order) so each person’s boss comes right above them', 'Open [[v:{{posList}}]] → **Edit in grid view** → paste'],
-    why: 'Level + order is all the chart needs: each box hangs under the nearest box above it with a smaller Level.',
+    do: ['Fastest: this site’s **Line & Block** page → **3 · Build the Positions list from your MTOE / TDA** → attach the MTOE Excel → check the Levels → **Copy rows for SharePoint**', 'Open [[v:{{posList}}]] → **Edit in grid view** → click the first Title cell → paste', 'By hand instead: Title, PosID, Level, AuthGrade, with Sort = 10, 20, 30… in chart order'],
+    why: 'Level + Sort is all the chart needs: each box hangs under the nearest box above it with a smaller Level.',
     check: 'Every slot is a row. Leave DODID blank for vacant slots.' });
 
   add({ ch: 1, screen: 'pa-home', target: '[data-home="create"]', title: 'Open Power Automate (DoD)', do: ['Go to [[v:https://make.powerautomate.appsplatform.us]] → **+ Create**'], doc: 'usgov' });
@@ -1354,7 +1354,7 @@ function lineBlockRecipe() {
 
   add({ ch: 5, screen: 'sp', sp: 'view', target: '[data-sp="view"]', title: 'Turn the list into a line & block',
     text: 'SharePoint can draw each row as a colored box, indented by Level. It updates the moment the flow writes.',
-    do: ['In [[v:{{posList}}]]: view menu → **Create new view → List** → name [[v:Line and Block]]', '**Edit current view**: sort by **PosID**, show 50+ items; optional **Group by** a Section column', 'View menu → **Format current view → Advanced mode** → paste the JSON from this site’s **Line & Block** page → **Save**'],
+    do: ['In [[v:{{posList}}]]: view menu → **Create new view → List** → name [[v:Line and Block]]', '**Edit current view**: sort by **Sort** (or PosID if you skipped it), show 100+ items', 'View menu → **Format current view → Advanced mode** → paste the JSON from this site’s **Line & Block** page → **Save**'],
     why: 'Green = filled · amber = grade mismatch · red = vacant or departed.' });
   add({ ch: 5, screen: 'sp', sp: 'view', target: '[data-sp="view"]', title: 'Pin it in Teams',
     do: ['Team channel → **+** → **Lists** → [[v:{{posList}}]] → choose the **Line and Block** view'], check: 'Leaders see the live chart in Teams.' });
@@ -1367,7 +1367,7 @@ function lineBlockRecipe() {
 
   return { id: 'lineblock', name: 'Living Line & Block', icon: '🧩', flowName: 'Line and Block Refresh',
     summary: 'A Positions list (your MTOE/TDA slots) kept filled from the Master Roster every morning, drawn as a color-coded line & block in SharePoint and Teams, printable for briefings.',
-    inputs, nodes, deps, chapters, steps: s, lists2: { listInput: 'posList', label: 'Create this list:', cols: ['Title', 'PosID', 'Level (number)', 'AuthGrade', 'DODID', 'Occupant', 'Status'] } };
+    inputs, nodes, deps, chapters, steps: s, lists2: { listInput: 'posList', label: 'Create this list:', cols: ['Title', 'PosID', 'Level (number)', 'AuthGrade', 'Sort (number)', 'DODID', 'Occupant', 'Status'] } };
 }
 
 /* ------------------------------------------------------------------ */
