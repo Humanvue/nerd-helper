@@ -51,6 +51,7 @@ the network, that's a local policy. Don't try to work around it.
 - Mode A never sends anything anywhere.
 - Attachments are kept in memory only (never saved). Mode B images are redacted in your browser (black boxes are burned in) and only sent after two confirmations.
 - SSN columns are never mapped or copied. Those files match by name and are flagged for review.
+- Excel and CSV attachments on flow drafts are read as **column headers only** (no data rows, SSN/SSAN columns removed), so nothing from the rows can reach the AI in Mode B. Error Help keeps CSV rows (run history needs them) but removes SSN/SSAN columns.
 - Don't put CUI/PII into the site. It only holds file paths, list names, and column headers.
 
 ## Files

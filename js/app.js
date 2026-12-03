@@ -192,7 +192,8 @@ async function addFiles(files) {
       else if (kind === 'heic') { a.bad = true; a.note = 'iPhone HEIC photos cannot be opened in the browser. On the phone: Settings → Camera → Formats → Most Compatible, or screenshot the photo.'; }
       else if (kind === 'legacy') { a.bad = true; a.note = 'Old .doc/.xls/.ppt format. Open it and Save As .docx/.xlsx/.pptx, or save as PDF.'; }
       else if (kind === 'other') { a.bad = true; a.note = 'This file type cannot be read. Use a picture, PDF, Word, Excel, PowerPoint, CSV or text file.'; }
-      else { const r = await extractText(f, kind); a.text = r.text; a.note = r.note; if (!r.text) a.bad = true;
+      else { const r = await extractText(f, kind, undefined, { headersOnly: !onErrors() }); a.text = r.text; a.note = r.note; if (!r.text) a.bad = true;
+        if (!onErrors() && (kind === 'xlsx' || /\.(csv|tsv)$/i.test(f.name || ''))) a.note = [a.note, 'Column headers only: data rows and SSN columns are never read in.'].filter(Boolean).join(' ');
         if (!onErrors() && (/^(xlsx|docx|pptx)$/.test(kind) || /\.(csv|tsv)$/i.test(f.name || ''))) { try { a.tables = (await otkHeaders(f)).map(t => ({ name: t.name, xlName: t.xlName, headers: t.headers })); } catch { a.tables = []; } } }
     } catch (e) { a.bad = true; a.note = 'Could not read this file: ' + e.message; }
     atts().push(a);

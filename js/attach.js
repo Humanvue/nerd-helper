@@ -58,6 +58,22 @@ async function readDocx(buf) {
   }).join('\n').replace(/ \|\n(?=\S)/g, ' | ').replace(/\n{3,}/g, '\n\n');
 }
 
+// SSN / SSAN / Social Security columns are never shown, kept or sent.
+export const isSsn = h => /(^|[^a-z])(ssn|ssan)([^a-z]|$)|social ?sec/i.test(String(h));
+// The header row: the fullest of the first 15 rows (skips title rows above the table).
+function headerRow(rows) { let best = -1, hi = 0; rows.slice(0, 15).forEach((r, i) => { const n = r.filter(c => String(c).trim()).length; if (n > best) { best = n; hi = i; } }); return (rows[hi] || []).map(c => String(c).trim()); }
+// CSV/TSV for flow drafts: column headers only.
+export function csvHeadersOnly(text) { const hs = headerRow(parseDelimited(text)).filter(h => h && !isSsn(h)); return hs.length ? `Columns: ${hs.join(' | ')}` : ''; }
+// CSV/TSV for Error Help: keep rows (run history needs them) but remove SSN columns.
+export function dropSsnColumns(text) {
+  const rows = parseDelimited(text); if (!rows.length) return text;
+  const first = text.split(/\r?\n/)[0], sep = first.split('\t').length > first.split(',').length ? '\t' : ',';
+  const hdr = headerRow(rows), bad = new Set(hdr.map((h, i) => (isSsn(h) ? i : -1)).filter(i => i >= 0));
+  if (!bad.size) return text;
+  const q = c => (sep === ',' && /[",\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c);
+  return rows.map(r => r.filter((_, i) => !bad.has(i)).map(q).join(sep)).join('\n');
+}
+
 async function readXlsx(buf) {
   const f = await unzip(buf, n => n === 'xl/sharedStrings.xml' || n === 'xl/workbook.xml' || /^xl\/worksheets\/sheet\d+\.xml$/.test(n) || /^xl\/tables\/table\d+\.xml$/.test(n));
   const ss = f['xl/sharedStrings.xml'] ? byTag(xml(f['xl/sharedStrings.xml']), 'si').map(si => byTag(si, 't').map(t => t.textContent).join('')) : [];
@@ -65,7 +81,7 @@ async function readXlsx(buf) {
   const parts = [];
   Object.keys(f).filter(n => n.startsWith('xl/tables/')).sort((a, b) => num(a) - num(b)).forEach(n => {
     const t = xml(f[n]).documentElement;
-    parts.push(`Excel table "${t.getAttribute('displayName') || t.getAttribute('name')}" (${t.getAttribute('ref')}) columns: ${byTag(xml(f[n]), 'tableColumn').map(c => c.getAttribute('name')).join(', ')}`);
+    parts.push(`Excel table "${t.getAttribute('displayName') || t.getAttribute('name')}" (${t.getAttribute('ref')}) columns: ${byTag(xml(f[n]), 'tableColumn').map(c => c.getAttribute('name')).filter(h => !isSsn(h)).join(', ')}`);
   });
   Object.keys(f).filter(n => n.startsWith('xl/worksheets/')).sort((a, b) => num(a) - num(b)).slice(0, 5).forEach((n, i) => {
     const rows = byTag(xml(f[n]), 'row').slice(0, 15).map(r => byTag(r, 'c').map(c => {
@@ -73,8 +89,10 @@ async function readXlsx(buf) {
       if (t === 's' && v) return ss[+v.textContent] ?? '';
       if (t === 'inlineStr') return byTag(c, 't').map(x => x.textContent).join('');
       return v ? v.textContent : '';
-    }).join(' | '));
-    parts.push(`Sheet "${names[i] || i + 1}" (first rows):\n` + rows.join('\n'));
+    }));
+    // Column headers only: no data rows, no SSN columns.
+    const hs = headerRow(rows).filter(h => h && !isSsn(h));
+    if (hs.length) parts.push(`Sheet "${names[i] || i + 1}" (column headers):\n` + hs.join(' | '));
   });
   return parts.join('\n\n');
 }
@@ -113,10 +131,14 @@ async function readPdf(buf) {
 const readable = t => { const letters = (t.match(/[A-Za-z]/g) || []).length; return t.length > 20 && letters / t.length > 0.4; };
 
 // Returns { text, note } for documents.
-export async function extractText(file, kind, max = MAX_TEXT) {
+// opts.headersOnly: CSV/TSV gives column headers only (flow drafts). Otherwise rows are kept minus SSN columns.
+export async function extractText(file, kind, max = MAX_TEXT, opts = {}) {
   if (file.size > 15 * 1024 * 1024) return { text: '', note: 'Too big (over 15 MB). Copy the important part into a smaller file.' };
   let text = '';
-  if (kind === 'text') text = await file.text();
+  if (kind === 'text') {
+    text = await file.text();
+    if (/\.(csv|tsv)$/i.test(file.name || '')) text = opts.headersOnly ? csvHeadersOnly(text) : dropSsnColumns(text);
+  }
   else {
     const buf = await file.arrayBuffer();
     if (kind === 'docx') text = await readDocx(buf);
@@ -182,7 +204,7 @@ export async function extractTables(file, kind) {
   if (kind === 'xlsx') {
     const text = await readXlsx(buf), out = [];
     text.split('\n').forEach(l => { const m = /^Excel table "(.*)" \(.*\) columns: (.*)$/.exec(l); if (m) out.push({ name: `Excel table ${m[1]}`, headers: m[2].split(', ') }); });
-    if (!out.length) text.split('\n\n').forEach(b => { const ls = b.split('\n'); if (ls[1]) out.push({ name: ls[0].replace(' (first rows):', ''), headers: ls[1].split(' | ') }); });
+    if (!out.length) text.split('\n\n').forEach(b => { const ls = b.split('\n'); if (ls[1]) out.push({ name: ls[0].replace(' (column headers):', ''), headers: ls[1].split(' | ') }); });
     return out;
   }
   if (kind === 'pdf') throw new Error('PDFs do not keep table structure. Export the page as Word (.docx), or copy the table in OneNote and paste it below.');

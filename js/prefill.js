@@ -3,7 +3,7 @@
 // (only what you choose to put in a field is kept, like anything you type).
 // SSN / Social Security columns are never offered.
 
-const SSN = /ssn|social ?sec/i;
+const SSN = /(^|[^a-z])(ssn|ssan)([^a-z]|$)|social ?sec/i;
 const DOC_EXT = 'xlsx|xlsm|xls|csv|docx|doc|pptx|ppt|pdf|one';
 const SP_START = /https?:\/\/[a-z0-9.-]+\.sharepoint(?:-mil)?\.(?:us|com)\//gi;
 // Up to 5 words, no brackets, ending in a document extension.
