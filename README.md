@@ -12,6 +12,8 @@ links to Microsoft Learn.
 - **Docs Library** ("Find docs for this file": scans a flow export .zip, Peek-code JSON, SOP or error log offline, links the matching Learn pages and flags premium connectors).
 - **Office Toolkit** ("What can I automate with this file?": drop in a roster, tracker, training workbook or MTOE; it reads only headers and fills the matching recipe), **OneNote** (match your existing page: attach an exported page or paste its table, and the Training Plan Page flow copies its columns), **Line & Block** (SharePoint view JSON, a printable chart from a CSV/Excel/Word export, and an MTOE/TDA importer that builds the Positions rows; all kept in the browser tab), **Docs Library**.
 
+**Move settings** (header link): export your recipe values to a small JSON file at home and import it on your work computer. Attachments and chart data are never included.
+
 No build step. It's plain HTML/CSS/JS plus a tiny Cloudflare Worker for the AI endpoint.
 
 ## Deploy (one time, about 15 minutes)

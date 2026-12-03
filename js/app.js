@@ -65,7 +65,7 @@ function shell(route) {
 function route() {
   const r = (location.hash.replace('#/', '') || 'wizard').split('?')[0];
   shell(r);
-  ({ wizard: pageWizard, errors: pageErrors, office: pageOffice, onenote: pageOneNote, lineblock: pageLineBlock, docs: pageDocs }[r] || pageWizard)();
+  ({ wizard: pageWizard, errors: pageErrors, office: pageOffice, onenote: pageOneNote, lineblock: pageLineBlock, settings: pageSettings, docs: pageDocs }[r] || pageWizard)();
   window.scrollTo(0, 0);
 }
 window.addEventListener('hashchange', route);
@@ -842,6 +842,66 @@ function pageLineBlock() {
   lbRender(); mtRender();
 }
 
+/* ================= SETTINGS: move them between computers ================= */
+// Only what you typed into recipes: site URLs, list names, column headers, your email. Never attachments.
+let IMP = null;
+const SET_KEYS = ['data', 'sentence', 'plain', 'aiMode'];
+function settingsSummary(data) {
+  return RECIPES.map(r => { const d = (data || {})[r.id]; if (!d) return null;
+    const n = Object.values(d.inputs || {}).filter(v => String(v).trim()).length, m = (d.sources || []).filter(x => Object.values(x).some(Boolean)).length;
+    return n || m ? { r, n, m } : null; }).filter(Boolean);
+}
+const sumHtml = list => list.length ? `<ul class="small">${list.map(({ r, n, m }) => `<li>${r.icon} <b>${esc(r.name)}</b>: ${n} value${n === 1 ? '' : 's'}${m ? `, ${m} source${m === 1 ? '' : 's'}` : ''}</li>`).join('')}</ul>` : '<p class="small muted">Nothing filled in yet.</p>';
+function piiCheck(obj) {
+  const t = JSON.stringify(obj);
+  const out = [];
+  if (/\b\d{3}-\d{2}-\d{4}\b/.test(t)) out.push('something shaped like an SSN');
+  if (/\b\d{10}\b/.test(t)) out.push('a 10-digit number (DoD ID?)');
+  return out;
+}
+function pageSettings() {
+  const mine = settingsSummary(S.data), pii = piiCheck(SET_KEYS.map(k => S[k]));
+  app().innerHTML = `<div class="page"><h1>Move settings</h1><p class="lead">🟩 Fill in recipes at home, build at work. This site saves your values in <b>this browser only</b>, so carry them over with a small file.</p>
+  <div class="grid2">
+    <div class="card"><h3 style="margin-top:0">1 · On this computer: export</h3>
+      <p class="small">Downloads <b>nerd-helper-settings.json</b> with what you typed into recipes: site URLs, file paths, list names, column headers and your email. <b>No</b> attachments, documents, pictures or chart data (those are never saved).</p>
+      ${sumHtml(mine)}
+      ${pii.length ? `<div class="note bad">⚠ Found ${pii.join(' and ')} in your values. Recipes never need those. Find and clear it before exporting.</div>` : ''}
+      <button class="btn pri" data-act="setexport" ${mine.length ? '' : 'disabled'}>⬇ Export settings</button>
+      <p class="small muted">Then move the file the way your unit allows (for example, email it to your army.mil address). It holds no PII if the check above is clear.</p></div>
+    <div class="card"><h3 style="margin-top:0">2 · On the other computer: import</h3>
+      <div class="drop att" id="setdrop"><div>📎 <b>Open the settings file</b>: drop it here or <label class="btn sm"><input type="file" id="setfile" hidden accept=".json,application/json">choose file</label></div></div>
+      <div id="setimp">${impHtml()}</div></div>
+  </div></div>`;
+}
+function impHtml() {
+  if (!IMP) return '';
+  if (IMP.err) return `<div class="note bad">${esc(IMP.err)}</div>`;
+  const list = settingsSummary(IMP.data.data);
+  return `<div class="note info">From <b>${esc(IMP.name)}</b>, exported ${esc(IMP.data.exported || '?')}:</div>${sumHtml(list)}
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri sm" data-act="setmerge">Add to mine (file wins where both have a recipe)</button><button class="btn sm warn" data-act="setreplace">Replace everything here</button></div>`;
+}
+function cleanImport(o) {
+  if (!o || o.app !== 'nerd-helper' || typeof o.data !== 'object') throw new Error('This is not a nerd helper settings file.');
+  const ids = new Set(RECIPES.map(r => r.id)), str = v => String(v ?? '').slice(0, 2000), data = {};
+  Object.entries(o.data || {}).forEach(([id, d]) => {
+    if (!ids.has(id) || !d || typeof d !== 'object') return;
+    const inputs = {}; Object.entries(d.inputs || {}).forEach(([k, v]) => { if (/^\w{1,40}$/.test(k)) inputs[k] = str(v); });
+    const sources = (Array.isArray(d.sources) ? d.sources : []).slice(0, 50).map(x => { const y = {}; Object.entries(x || {}).forEach(([k, v]) => { if (/^\w{1,40}$/.test(k)) y[k] = str(v); }); return y; });
+    data[id] = { inputs, sources };
+  });
+  const out = { app: 'nerd-helper', exported: str(o.exported).slice(0, 40), data };
+  if (o.sentence && typeof o.sentence === 'object') out.sentence = Object.assign(emptySentence(), JSON.parse(JSON.stringify(o.sentence)));
+  if (typeof o.plain === 'string') out.plain = str(o.plain);
+  if (o.aiMode === 'A' || o.aiMode === 'B') out.aiMode = o.aiMode;
+  return out;
+}
+async function setLoad(f) {
+  try { if (f.size > 1_000_000) throw new Error('File too big to be a settings file.'); IMP = { name: f.name, data: cleanImport(JSON.parse(await f.text())) }; }
+  catch (e) { IMP = { err: e instanceof SyntaxError ? 'This file is not valid JSON.' : e.message }; }
+  const el = $('#setimp'); if (el) el.innerHTML = impHtml();
+}
+
 /* ================= DOCS: "Find docs for this file" (offline keyword scan) ================= */
 let DSC = [];
 // [label, regex, doc ids, flag] flag: 'prem' = premium (not on a standard license), 'chk' = check DoD availability
@@ -987,6 +1047,19 @@ document.addEventListener('click', async e => {
     case 'oncopy': return copy(matchCols().split(' · ').join('\n'));
     case 'onclear': ONT = { tables: [], pick: 0, map: [], err: '' }; return renderMatch();
     case 'otkplain': e.preventDefault(); S.recipeId = null; S.newTab = 'plain'; save(); location.hash = '#/wizard'; return route();
+    case 'setexport': {
+      const o = { app: 'nerd-helper', version: 1, exported: new Date().toISOString().slice(0, 16).replace('T', ' '), data: S.data, sentence: S.sentence, plain: S.plain, aiMode: S.aiMode };
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(o, null, 1)], { type: 'application/json' }));
+      a.download = `nerd-helper-settings-${new Date().toISOString().slice(0, 10)}.json`; a.click(); return toast('Exported ✓');
+    }
+    case 'setmerge': case 'setreplace': {
+      if (!IMP || IMP.err) return;
+      if (d.act === 'setreplace' && !confirm('Replace all recipe values on this computer with the file?')) return;
+      const x = IMP.data;
+      S.data = d.act === 'setreplace' ? x.data : Object.assign({}, S.data, x.data);
+      if (x.sentence) S.sentence = x.sentence; if (x.plain !== undefined) S.plain = x.plain; if (x.aiMode) S.aiMode = x.aiMode;
+      save(); IMP = null; toast('Settings imported ✓'); return route();
+    }
     case 'dscrm': DSC.splice(+d.i, 1); return dscRender();
     case 'otkrm': OTK.splice(+d.i, 1); return otkRender();
     case 'otkuse': { const it = OTK[+d.f]; return otkUse(d.a, it, it.tables[+d.t], d.k); }
@@ -1027,6 +1100,7 @@ document.addEventListener('change', e => {
   if (e.target.id === 'onpick') { pickTable(+e.target.value); return renderMatch(); }
   if (e.target.dataset.onmap !== undefined) { ONT.map[+e.target.dataset.onmap].f = e.target.value; return renderMatch(); }
   if (e.target.id === 'attfile') { addFiles([...e.target.files]); e.target.value = ''; return; }
+  if (e.target.id === 'setfile' && e.target.files[0]) { setLoad(e.target.files[0]); e.target.value = ''; return; }
   if (e.target.id === 'dscfile') { dscAdd([...e.target.files]); e.target.value = ''; return; }
   if (e.target.id === 'otkfile') { otkAdd([...e.target.files]); e.target.value = ''; return; }
   if (e.target.id === 'mtfile' && e.target.files[0]) { mtLoad(e.target.files[0]); e.target.value = ''; return; }
@@ -1045,8 +1119,9 @@ document.addEventListener('paste', e => {
   const files = [...e.clipboardData.files]; if (!files.length) return;
   e.preventDefault(); addFiles(files);
 });
-document.addEventListener('dragover', e => { const z = e.target.closest && e.target.closest('#attdrop, #ondrop, #mtdrop, #otkdrop, #dscdrop'); if (z) { e.preventDefault(); z.classList.add('over'); } });
-document.addEventListener('dragleave', e => { const z = e.target.closest && e.target.closest('#attdrop, #ondrop, #mtdrop, #otkdrop, #dscdrop'); if (z) z.classList.remove('over'); });
+document.addEventListener('dragover', e => { const z = e.target.closest && e.target.closest('#attdrop, #ondrop, #mtdrop, #otkdrop, #dscdrop, #setdrop'); if (z) { e.preventDefault(); z.classList.add('over'); } });
+document.addEventListener('dragleave', e => { const z = e.target.closest && e.target.closest('#attdrop, #ondrop, #mtdrop, #otkdrop, #dscdrop, #setdrop'); if (z) z.classList.remove('over'); });
+document.addEventListener('drop', e => { const o = e.target.closest && e.target.closest('#setdrop'); if (o) { e.preventDefault(); o.classList.remove('over'); if (e.dataTransfer.files[0]) setLoad(e.dataTransfer.files[0]); } });
 document.addEventListener('drop', e => { const o = e.target.closest && e.target.closest('#dscdrop'); if (o) { e.preventDefault(); o.classList.remove('over'); dscAdd([...e.dataTransfer.files]); } });
 document.addEventListener('drop', e => { const o = e.target.closest && e.target.closest('#otkdrop'); if (o) { e.preventDefault(); o.classList.remove('over'); otkAdd([...e.dataTransfer.files]); } });
 document.addEventListener('drop', e => { const o = e.target.closest && e.target.closest('#mtdrop'); if (o) { e.preventDefault(); o.classList.remove('over'); if (e.dataTransfer.files[0]) mtLoad(e.dataTransfer.files[0]); } });
