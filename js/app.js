@@ -418,6 +418,7 @@ function pageOffice() {
     <li>Get the group owner role on your section's Team. The Team <i>is</i> a Microsoft 365 group.</li></ul>`)}
   ${card(['OneNote', 'PowerPoint', 'Word'], '3 · Training meeting slides from OneNote + FRAGORDs', `<ul>
     <li><b>Calendar:</b> <a href="#/wizard" data-recipe-link="calsync">Training Calendar Sync recipe</a> turns the master training workbook into Outlook meetings that update and cancel on everyone's calendar.</li>
+    <li><b>OneNote plan:</b> <a href="#/wizard" data-recipe-link="trainplan">Monthly Training Plan Page recipe</a> writes next month's events from the same workbook to your training plan notebook.</li>
     <li>No standard connector edits PowerPoint files. The free path is <b>one source of truth</b>: a “Training Events” SharePoint list (built from the FRAGORD + schedule table your GenAI produces).</li>
     <li>From that list: a <b>Create HTML table</b> flow emails or OneNote-pages the next 6 weeks. For slides, Excel for the web “Copy as picture” into the deck, or embed the list view in the meeting's Teams tab.</li>
     <li>Keep the GenAI output in a <b>fixed CSV format</b> (Event, Start, End, Location, OIC, Uniform, Audience, Source para, Status) so it pastes straight into the Excel table.</li>
@@ -445,7 +446,8 @@ function pageOneNote() {
     <li>⚠ Reading tables back out of HTML is fragile. Formatting changes break it.</li><li>❌ Editing an existing table in place isn't reliable.</li></ul><p class="small">📘 ${docLink('onenote')}</p></div>
   <div class="card"><h3 style="margin-top:0">Recommended direction: Write, don't read</h3><p class="small">Keep events in a <b>Training Events</b> SharePoint list (the source of truth). A monthly flow <b>generates</b> that month's OneNote page and sub-page (training plan table, plus gains/losses/promotions from the Master Roster). OneNote becomes the readable notebook. The list is what flows trust.</p>
   <p class="small"><b>Decide later:</b> if you must keep authoring in OneNote, v2 can add a “read” flow for one tightly formatted table per sub-page.</p></div></div>
-  <div class="note info">✅ Ready: <a href="#/wizard" data-recipe-link="onenote">Monthly Personnel Page recipe</a> writes last month’s gains, losses and promotions to your training plan notebook on the 1st. Next up: the monthly training-plan page from your calendar sync data.</div></div>`;
+  <div class="note info">✅ Ready: <a href="#/wizard" data-recipe-link="onenote">Monthly Personnel Page recipe</a> writes last month’s gains, losses and promotions to your training plan notebook on the 1st. </div>
+  <div class="note info">✅ Ready: <a href="#/wizard" data-recipe-link="trainplan">Monthly Training Plan Page recipe</a> writes next month's training events from the master training workbook to the same notebook on the 20th, so the plan is out early.</div></div>`;
 }
 
 /* ================= LINE & BLOCK ================= */

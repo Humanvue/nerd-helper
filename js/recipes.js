@@ -926,6 +926,149 @@ function oneNoteMonthlyRecipe() {
 }
 
 /* ------------------------------------------------------------------ */
+/* Monthly training-plan page: workbook table → OneNote page            */
+/* ------------------------------------------------------------------ */
+function trainingPlanRecipe() {
+  const MS = "outputs('Month_start')", ME = "outputs('Month_end')";
+  const base = "startOfMonth(convertFromUtc(utcNow(), '{{tz}}'))";
+  const msX = `formatDateTime(addToTime(${base}, {{ahead}}, 'Month'), 'yyyy-MM-dd')`;
+  const meX = `formatDateTime(addToTime(${base}, add({{ahead}}, 1), 'Month'), 'yyyy-MM-dd')`;
+  const day = "formatDateTime(coalesce(item()?['{{colStart}}'], '1900-01-01'), 'yyyy-MM-dd')";
+  const evC = `@and(greaterOrEquals(${day}, ${MS}), less(${day}, ${ME}), not(equals(toLower(trim(coalesce(item()?['{{colStatus}}'], ''))), 'cancelled')))`;
+  const ttlX = `concat('Training plan – ', formatDateTime(${MS}, 'MMMM yyyy'))`;
+  const cols = "Date = formatDateTime(item()?['{{colStart}}'], 'ddd dd MMM')"
+    + " · Time = concat(formatDateTime(item()?['{{colStart}}'], 'HHmm'), '–', formatDateTime(item()?['{{colEnd}}'], 'HHmm'))"
+    + " · Event = item()?['{{colTitle}}'] · Location = item()?['{{colLoc}}'] · OIC = item()?['{{colOIC}}'] · Uniform = item()?['{{colUniform}}'] · Audience = item()?['{{colAud}}'] · Status = item()?['{{colStatus}}']";
+  const html = `<html><head><title>@{outputs('Page_title')}</title></head><body>`
+    + `<p><b>@{length(body('Month_events'))} events</b> · @{formatDateTime(${MS}, 'dd MMM')} to @{formatDateTime(addDays(${ME}, -1), 'dd MMM yyyy')}</p>`
+    + `@{if(empty(body('Month_events')), '<p>No events in the workbook for this month yet.</p>', replace(body('Plan_table'), '<table>', '<table border="1">'))}`
+    + `<p><i>Snapshot of the master training workbook, made @{formatDateTime(convertFromUtc(utcNow(), '{{tz}}'), 'dd MMM yyyy HHmm')}. The Outlook meetings are the live version.</i></p></body></html>`;
+  const next20 = (() => { const n = new Date(); let y = n.getFullYear(), m = n.getMonth() + 1; if (n.getDate() >= 20) { m++; if (m > 12) { m = 1; y++; } } return `${y}-${String(m).padStart(2, '0')}-20T12:00:00Z`; })();
+
+  const inputs = [
+    { id: 'site', label: 'SharePoint / Teams site URL (where the workbook is)', req: true, ph: 'https://<tenant>.sharepoint-mil.us/sites/YourTeam' },
+    { id: 'lib', label: 'Document library', def: 'Documents' },
+    { id: 'file', label: 'Workbook path inside the library', req: true, ph: '/Training/Master Training Workbook.xlsx', help: 'Same workbook as Training Calendar Sync.' },
+    { id: 'table', label: 'Excel table name', def: 'tblTraining' },
+    { id: 'colTitle', label: 'Column: event name', def: 'Event' },
+    { id: 'colStart', label: 'Column: start (date + time)', def: 'Start' },
+    { id: 'colEnd', label: 'Column: end (date + time)', def: 'End' },
+    { id: 'colLoc', label: 'Column: location', def: 'Location' },
+    { id: 'colOIC', label: 'Column: OIC / POC', def: 'OIC' },
+    { id: 'colUniform', label: 'Column: uniform', def: 'Uniform' },
+    { id: 'colAud', label: 'Column: audience', def: 'Audience' },
+    { id: 'colStatus', label: 'Column: status (Cancelled rows are left off)', def: 'Status' },
+    { id: 'tz', label: 'Time zone', def: 'Eastern Standard Time', type: 'select',
+      options: [['Eastern Standard Time', 'Eastern'], ['Central Standard Time', 'Central'], ['Mountain Standard Time', 'Mountain'], ['US Mountain Standard Time', 'Arizona'], ['Pacific Standard Time', 'Pacific'], ['Alaskan Standard Time', 'Alaska'], ['Hawaiian Standard Time', 'Hawaii'], ['W. Europe Standard Time', 'Germany / Italy'], ['Korea Standard Time', 'Korea'], ['Tokyo Standard Time', 'Japan']] },
+    { id: 'ahead', label: 'Which month goes on the page', def: '1', type: 'select', options: [['1', 'Next month (publish ahead)'], ['0', 'This month']] },
+    { id: 'firstRun', label: 'First run (repeats on this day every month, UTC)', def: next20, help: 'Default: the 20th, so next month’s plan is out ~10 days early.' },
+    { id: 'notebook', label: 'OneNote notebook (training plan)', req: true, ph: 'FY27 Training Plan', help: 'Same notebook as the Monthly Personnel Page.' },
+    { id: 'section', label: 'Section that holds the month pages', req: true, ph: 'FY27 Q2' },
+  ];
+
+  const nodes = [
+    { id: 'trg', title: 'Recurrence', ic: 'rec', g: '⏱', conn: 'Schedule', doc: 'schedule', search: 'Recurrence',
+      fields: [{ id: 'int', label: 'Interval', req: true, kind: 'auto', v: '1' }, { id: 'freq', label: 'Frequency', req: true, kind: 'auto', v: 'Month' },
+        { id: 'start', label: 'Start time', kind: 'user', v: '{{firstRun}}', why: 'Repeats on the same day each month.' }] },
+    { id: 'ms', title: 'Month start', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'expr', search: 'Compose',
+      fields: [{ id: 'in', label: 'Inputs', req: true, kind: 'auto', v: msX, expr: true, why: 'First day of the plan month, in your time zone.' }] },
+    { id: 'me', title: 'Month end', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'expr', search: 'Compose',
+      fields: [{ id: 'in', label: 'Inputs', req: true, kind: 'auto', v: meX, expr: true, why: 'First day of the month after (the cut-off).' }] },
+    { id: 'ttl', title: 'Page title', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'expr', search: 'Compose',
+      fields: [{ id: 'in', label: 'Inputs', req: true, kind: 'auto', v: ttlX, expr: true }] },
+    { id: 'rows', title: 'List training events', rename: true, ic: 'xl', g: 'X', conn: 'Excel Online (Business)', doc: 'excel', search: 'List rows present in a table',
+      fields: [
+        { id: 'loc', label: 'Location', req: true, kind: 'user', v: '{{site}}' },
+        { id: 'lib', label: 'Document Library', req: true, kind: 'user', v: '{{lib}}' },
+        { id: 'file', label: 'File', req: true, kind: 'user', v: '{{file}}', why: 'Pick it with the folder icon.' },
+        { id: 'table', label: 'Table', req: true, kind: 'user', v: '{{table}}' },
+        { id: 'ord', label: 'Order By (advanced)', kind: 'auto', v: '{{colStart}} asc', why: 'Rows come out in date order, so the table reads top to bottom.' },
+        { id: 'dtf', label: 'DateTime Format (advanced)', kind: 'auto', v: 'ISO 8601', why: 'Without this, dates arrive as numbers like 46012.5.' },
+      ], settings: [{ id: 'pag', label: 'Pagination', kind: 'auto', v: 'On · Threshold 5000', why: 'Default is only 256 rows.' }] },
+    { id: 'ev', title: 'Month events', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'dataOps', search: 'Filter array',
+      fields: [{ id: 'from', label: 'From', req: true, kind: 'auto', v: "outputs('List_training_events')?['body/value']", expr: true },
+        { id: 'cond', label: 'Condition (Edit in advanced mode)', req: true, kind: 'auto', v: evC, expr: true, why: 'Starts in the plan month and is not Cancelled. Blank dates are skipped, not errors.' }] },
+    { id: 'tbl', title: 'Plan table', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'dataOps', search: 'Create HTML table',
+      fields: [{ id: 'from', label: 'From', req: true, kind: 'auto', v: "body('Month_events')", expr: true },
+        { id: 'cols', label: 'Columns: Custom', kind: 'auto', v: cols }] },
+    { id: 'html', title: 'Page HTML', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'onenote', search: 'Compose',
+      fields: [{ id: 'in', label: 'Inputs', req: true, kind: 'auto', v: html, why: 'The <title> becomes the page title.' }] },
+    { id: 'pg', title: 'Get section pages', rename: true, ic: 'on', g: 'N', conn: 'OneNote (Business)', doc: 'onenote', search: 'Get pages for a specific section',
+      fields: [{ id: 'nb', label: 'Notebook Key', req: true, kind: 'user', v: '{{notebook}}', why: 'Pick from the dropdown. It cannot be typed.' },
+        { id: 'sec', label: 'Notebook section', req: true, kind: 'user', v: '{{section}}' }] },
+    { id: 'ex', title: 'Already made?', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'dataOps', search: 'Filter array',
+      fields: [{ id: 'from', label: 'From', req: true, kind: 'auto', v: "outputs('Get_section_pages')?['body/value']", expr: true },
+        { id: 'cond', label: 'Condition (Edit in advanced mode)', req: true, kind: 'auto', v: "@equals(item()?['title'], outputs('Page_title'))", expr: true, why: 'A second run in the month will not make a second page.' }] },
+    { id: 'c', title: 'Page missing?', rename: true, type: 'cond', ic: 'ctl', g: '◇', conn: 'Control', doc: 'condition', search: 'Condition',
+      fields: [{ id: 'left', label: 'Choose a value', req: true, kind: 'auto', v: "length(body('Already_made'))", expr: true },
+        { id: 'op', label: 'Operator', req: true, kind: 'auto', v: 'is equal to' }, { id: 'right', label: 'Choose a value', req: true, kind: 'auto', v: '0' }],
+      yes: [{ id: 'crt', title: 'Create page in a section', ic: 'on', g: 'N', conn: 'OneNote (Business)', doc: 'onenote', search: 'Create page in a section',
+        fields: [{ id: 'nb', label: 'Notebook Key', req: true, kind: 'user', v: '{{notebook}}' }, { id: 'sec', label: 'Notebook section', req: true, kind: 'user', v: '{{section}}' },
+          { id: 'body', label: 'Page Content', req: true, kind: 'auto', v: "outputs('Page_HTML')", expr: true }],
+        gotcha: 'The page lands at the bottom of the section. Drag it under the month page and press Ctrl+Alt+] to make it a subpage.' }],
+      no: [] },
+  ];
+  numberNodes(nodes);
+
+  const deps = [['in:file', 'f:rows.file', 'workbook'], ['n:ms', 'f:ev.cond', 'window'], ['n:me', 'f:ev.cond', ''], ['n:rows', 'f:ev.from', 'all events'],
+    ['n:ev', 'f:tbl.from', 'this month'], ['n:ttl', 'f:html.in', 'title'], ['n:tbl', 'f:html.in', 'table'], ['n:pg', 'f:ex.from', 'pages there now'], ['n:html', 'f:crt.body', 'the page']];
+
+  const chapters = ['Get ready', 'Create the flow', 'Pick the month', 'Read the workbook', 'Build the page', 'Put it in OneNote', 'Test & keep current'];
+  const s = []; const add = o => s.push(o);
+  const ALL = ['trg', 'ms', 'me', 'ttl', 'rows', 'ev', 'tbl', 'html', 'pg', 'ex', 'c', 'crt'];
+  const upTo = id => ALL.slice(0, ALL.indexOf(id) + 1);
+
+  add({ ch: 0, screen: 'sp', sp: 'cols', spCols: ['{{colStart}}', '{{colEnd}}', '{{colTitle}}', '{{colLoc}}', '{{colOIC}}', '{{colUniform}}', '{{colAud}}', '{{colStatus}}'],
+    spTypes: ['Date + time', 'Date + time', 'Text', 'Text', 'Text', 'Text', 'Text', 'Text (Cancelled = left off)'], target: '.sp-cols', title: 'Check the workbook headers',
+    text: 'This reads the same Excel table as Training Calendar Sync. No new list to build.',
+    do: ['Open [[v:{{file}}]] → click in the table → **Table Design → Table Name** = [[v:{{table}}]]', 'Header names must match the Inputs tab exactly (spaces and capitals count)', 'Start/End cells must be real dates (right-aligned), not text'],
+    why: 'One source of truth: fix the workbook and both the meetings and next month’s page follow.' });
+  add({ ch: 0, screen: 'sp', sp: 'view', target: '[data-sp="view"]', title: 'Open the training plan notebook once',
+    do: ['Open [[v:{{notebook}}]] in OneNote for the web → click section [[v:{{section}}]]'],
+    why: 'The notebook dropdown in Power Automate only lists recently opened notebooks.', alt: 'Permission error mentioning UserRemoteAPIs? Paste it into Error Help.' });
+
+  add({ ch: 1, screen: 'pa-home', target: '[data-home="create"]', title: 'Open Power Automate (DoD)', do: ['Go to [[v:https://make.powerautomate.appsplatform.us]] → **+ Create**'], doc: 'usgov' });
+  add({ ch: 1, screen: 'pa-home', home: 'tiles', target: '[data-tile="scheduled"]', title: 'Pick “Scheduled cloud flow”', do: ['Click **Scheduled cloud flow**'] });
+  add({ ch: 1, screen: 'dlg', repeat: '1 · Month', target: '[data-dlg="form"]', title: 'Name it, run monthly', do: ['Flow name: [[v:Monthly Training Plan Page]]', 'Starting: [[v:{{firstRun}}]] (the 20th by default)', 'Repeat every [[v:1]] [[v:Month]] → **Create**'] });
+
+  add({ ch: 2, screen: 'designer', show: upTo('me'), sel: 'ms', panel: 'params', target: '[data-node="ms"]', title: 'Work out the plan month',
+    do: [`**Compose** → rename [[v:Month start]] → fx [[v:${msX}]]`, `**Compose** → rename [[v:Month end]] → fx [[v:${meX}]]`],
+    why: 'Uses your time zone so an 0600 event on the 1st is not pushed into the wrong month.', doc: 'expr' });
+  add({ ch: 2, screen: 'designer', show: upTo('ttl'), sel: 'ttl', panel: 'params', target: '[data-field="ttl.in"]', title: 'Page title',
+    do: [`**Compose** → rename [[v:Page title]] → fx [[v:${ttlX}]]`], check: 'Gives “Training plan – January 2027”.' });
+
+  add({ ch: 3, screen: 'designer', show: upTo('rows'), sel: 'rows', panel: 'params', target: '[data-field="rows.ord"]', title: 'Read the workbook in date order',
+    do: ['**List rows present in a table** → rename [[v:List training events]] → pick [[v:{{file}}]] and [[v:{{table}}]]', '**Show all** → Order By [[v:{{colStart}} asc]] · DateTime Format [[v:ISO 8601]]', '… → **Settings** → Pagination **On**, threshold [[v:5000]]'], doc: 'excel' });
+  add({ ch: 3, screen: 'designer', show: upTo('ev'), sel: 'ev', panel: 'params', target: '[data-field="ev.cond"]', title: 'Keep only this month',
+    do: ['**Filter array** → rename [[v:Month events]] → From [[v:' + "outputs('List_training_events')?['body/value']" + ']]', `Edit in advanced mode: [[v:${evC}]]`] });
+
+  add({ ch: 4, screen: 'designer', show: upTo('tbl'), sel: 'tbl', panel: 'params', target: '[data-node="tbl"]', title: 'Make the table',
+    do: ['**Create HTML table** → rename [[v:Plan table]] → From [[v:' + "body('Month_events')" + ']]', 'Columns: **Custom**. Add each header and value from the Preview tab (Date, Time, Event, Location, OIC, Uniform, Audience, Status)'],
+    alt: 'Don’t need a column? Leave it out. Want “Source para” from the FRAGORD? Add it the same way.' });
+  add({ ch: 4, screen: 'designer', show: upTo('html'), sel: 'html', panel: 'params', target: '[data-field="html.in"]', title: 'Assemble the page',
+    do: ['**Compose** → rename [[v:Page HTML]]', `Paste into Inputs: [[v:${html}]]`], alt: 'An @{…} part stayed plain text? Re-add it with the fx box.' });
+
+  add({ ch: 5, screen: 'designer', show: upTo('pg'), sel: 'pg', panel: 'params', target: '[data-field="pg.nb"]', title: 'Look at the section first',
+    do: ['**Get pages for a specific section** → rename [[v:Get section pages]]', 'Pick notebook [[v:{{notebook}}]] and section [[v:{{section}}]] from the dropdowns'], doc: 'onenote' });
+  add({ ch: 5, screen: 'designer', show: upTo('ex'), sel: 'ex', panel: 'params', target: '[data-field="ex.cond"]', title: 'Skip if it exists',
+    do: ['**Filter array** → rename [[v:Already made?]] → From [[v:' + "outputs('Get_section_pages')?['body/value']" + ']]', "Advanced mode: [[v:@equals(item()?['title'], outputs('Page_title'))]]"] });
+  add({ ch: 5, screen: 'designer', show: ['all'], sel: 'crt', panel: 'params', target: '[data-node="crt"]', title: 'Create the page',
+    do: ['**Condition** → rename [[v:Page missing?]] → [[v:' + "length(body('Already_made'))" + ']] is equal to [[v:0]]', 'True: **Create page in a section** → same notebook and section', "Page Content: [[v:outputs('Page_HTML')]]"] });
+
+  add({ ch: 6, screen: 'designer', show: ['all'], target: '[data-cmd="test"]', title: 'Test it now',
+    do: ['**Save → Flow checker → Test → Manually → Run flow**', 'Open the section: **Training plan – <month>** is at the bottom'], alt: 'Errors? Paste them into **Error Help**.' });
+  add({ ch: 6, screen: 'sp', sp: 'view', target: '[data-sp="view"]', title: 'Make it a subpage',
+    do: ['Drag it under that month’s page → **Ctrl+Alt+]**'], why: 'The connector cannot indent pages. Two seconds a month.' });
+  add({ ch: 6, screen: 'run', target: '.runs tr.ok', title: 'When the plan changes',
+    do: ['Change the **workbook**, never the page. Calendar Sync updates everyone’s meetings on its next run', 'Want a fresh page? Delete the OneNote page → open this flow → **Run**. It rebuilds from the workbook', 'Leave the flow **On**: the next plan appears on the 20th'],
+    check: 'Workbook → meetings + OneNote plan, no retyping. 🎉' });
+
+  return { id: 'trainplan', name: 'Monthly Training Plan Page', icon: '📅', flowName: 'Monthly Training Plan Page',
+    summary: 'Each month, turn the master training workbook into a dated OneNote training-plan page (next month by default), cancelled events left off. Same workbook that feeds Training Calendar Sync.',
+    inputs, nodes, deps, chapters, steps: s };
+}
+
+/* ------------------------------------------------------------------ */
 /* Living line & block chart: Positions list kept current from roster   */
 /* ------------------------------------------------------------------ */
 export const LB_VIEW_JSON = JSON.stringify({
@@ -1144,6 +1287,7 @@ export const RECIPES = [
   groupSyncRecipe(),
   calSyncRecipe(),
   oneNoteMonthlyRecipe(),
+  trainingPlanRecipe(),
   lineBlockRecipe(),
 ];
 
