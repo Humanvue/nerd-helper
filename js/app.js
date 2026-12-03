@@ -3,6 +3,7 @@ import { DOCS, PORTAL, CATALOG, AVAIL, GLOSSARY } from './catalog.js';
 import { RECIPES, getRecipe, LB_VIEW_JSON } from './recipes.js';
 import { ERRORS, matchErrors } from './errors.js';
 import { esc, fmt, resolve, renderDesigner, renderLegend, drawDeps, docLink, allNodes } from './designer.js';
+import { kindOf, extractText, loadImage } from './attach.js';
 import { emptySentence, renderSentence, matchPlain, sentenceMissing, sentenceToRecipe } from './builder.js';
 
 /* ---------------- state ---------------- */
@@ -91,10 +92,11 @@ function pageNewFlow() {
   if (S.newTab === 'recipe') {
     body = `<div class="grid2">${RECIPES.map(r => `<button class="rc" data-recipe="${r.id}"><b>${r.icon} ${esc(r.name)}</b><span class="small muted">${esc(r.summary)}</span>
       <span class="small" style="margin-top:6px;display:block">${r.steps.length} guided steps · ${r.chapters.length} chapters</span></button>`).join('')}</div>
-      <div class="note info">More recipes are coming (Suspense reminders, M365 group sync from roster, Weekly OneNote page). Until then, build them with <b>② Build a sentence</b>.</div>`;
+      <div class="note info">Need something else? Describe it in <b>③ plain English</b> (you can attach screenshots and documents) or use <b>② Build a sentence</b>.</div>`;
   } else if (S.newTab === 'sentence') {
     const miss = sentenceMissing(S.sentence);
     body = `<p class="small muted">Only <b>standard</b> connectors are offered. Premium choices are flagged with a free alternative. Red = still needed.</p>
+      ${attSeen.length ? `<div class="note info"><b>What the AI read in your pictures</b> (check it, then fix anything red below):<ul>${attSeen.map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>` : ''}
       <div id="sb">${renderSentence(S.sentence)}</div>
       <div style="display:flex;gap:10px;margin-top:12px;align-items:center">
         <button class="btn pri" data-act="genflow" ${miss.length ? 'disabled' : ''}>Generate flow preview →</button>
@@ -103,19 +105,79 @@ function pageNewFlow() {
   } else {
     body = `<div class="grid2"><div>
       <textarea class="ta" id="plain" placeholder="Example: When someone drops an updated tasking tracker in the Taskings folder, tell the section in Teams about anything due in the next week, and keep a master list of all taskings.">${esc(S.plain)}</textarea>
+      ${attachPanel()}
       <div style="display:flex;gap:8px;margin-top:10px;align-items:center">
         <button class="btn pri" data-act="plain2blocks">Convert to blocks</button>
         <div class="seg">${aiSeg()}</div></div>
-      <p class="small muted">${S.aiMode === 'A' ? 'Offline mode: a keyword matcher fills in what it recognizes.' : 'AI mode: sends ONLY this text to the AI. Do not include names, IDs, or CUI.'} Anything it can't work out stays <b style="color:#d92d2d">red</b> on the next screen. Nothing is built until you confirm.</p>
+      <p class="small muted">${S.aiMode === 'A' ? 'Offline mode: a keyword matcher reads your text and the text from attached documents. Pictures need Mode B.' : 'AI mode: sends your text, the document text shown above, and the redacted pictures to the AI. Do not include names, IDs, or CUI.'} Anything it can't work out stays <b style="color:#d92d2d">red</b> on the next screen. Nothing is built until you confirm.</p>
       </div><div class="card small"><b>Tips for good results</b><ul>
         <li>Say <b>when</b> it should run (every morning / when a file changes / when an email arrives).</li>
         <li>Say <b>where the data lives</b> (Excel tracker, SharePoint list, Power BI).</li>
         <li>Say <b>what should happen</b> (post in Teams, email, add to a list, create a Planner task).</li>
-        <li>Add a <b>rule</b> if needed (“only items due in the next 7 days”).</li></ul></div></div>`;
+        <li>Add a <b>rule</b> if needed (“only items due in the next 7 days”).</li>
+        <li><b>Attach</b> a screenshot of the tracker, a whiteboard photo, the FRAGORD, or the Excel file itself. Excel files show their table names and column headers.</li></ul></div></div>`;
   }
   app().innerHTML = `<div class="page"><h1>New flow</h1><p class="lead">Pick how you want to describe it. All three end in the same place: a designer preview with every field called out, plus a step-by-step Guided Build.</p>
     <div class="seg" style="margin-bottom:16px">${tabs.map(([t, l]) => `<button data-newtab="${t}" class="${S.newTab === t ? 'on' : ''}">${l}</button>`).join('')}</div>${body}</div>`;
+  if (S.newTab === 'plain') drawAtt();
 }
+/* ---------- attachments for the plain-English draft (memory only, never saved) ---------- */
+let ATT = [], attSeen = [];
+const ATT_ICON = { image: '🖼️', docx: '📄', xlsx: '📊', pptx: '📽️', pdf: '📕', text: '📝' };
+function attachPanel() {
+  const imgs = ATT.filter(a => a.kind === 'image').length;
+  return `<div class="drop att" id="attdrop"><div>📎 <b>Add pictures or documents</b>: drop here, paste (Ctrl+V), or <label class="btn sm"><input type="file" id="attfile" multiple hidden
+      accept="image/*,.pdf,.docx,.xlsx,.xlsm,.pptx,.txt,.csv,.tsv,.md">choose files</label>
+    <br><span class="small muted">Photos, screenshots, PDF, Word, Excel, PowerPoint, CSV, text. Read in this browser tab and never saved.</span></div></div>
+  <div id="attlist">${ATT.map((a, i) => `<div class="att-item"><div class="att-h"><span>${ATT_ICON[a.kind] || '📎'} <b>${esc(a.name)}</b></span>
+      ${a.kind === 'image' ? `<button class="btn sm" data-act="attundo" data-i="${i}">↶ Undo box</button>` : ''}<button class="btn sm" data-act="attrm" data-i="${i}">✕ Remove</button></div>
+    ${a.note ? `<div class="note${a.bad ? ' bad' : ''}">${esc(a.note)}</div>` : ''}
+    ${a.kind === 'image' ? `<div class="att-img" data-i="${i}"></div><div class="small muted">Drag boxes over names, DoD IDs, emails and anything sensitive. ${S.aiMode === 'A' ? '<b>Switch to Mode B to have this picture read.</b>' : ''}</div>`
+      : a.text !== undefined && !a.bad ? `<textarea class="ta att-txt" data-atttxt="${i}" rows="5">${esc(a.text)}</textarea><div class="small muted">This is all that will be used. Delete anything sensitive or off-topic.</div>` : ''}</div>`).join('')}
+  ${S.aiMode === 'B' && ATT.length ? `<label class="small" style="display:block;margin-top:8px"><input type="checkbox" id="attc1"> I removed or blacked out all names, DoD IDs, emails, and unit data${imgs ? ' (black boxes on pictures)' : ''}.</label>
+    <label class="small" style="display:block"><input type="checkbox" id="attc2"> None of this is CUI.</label>` : ''}</div>`;
+}
+function drawAtt() {
+  document.querySelectorAll('.att-img').forEach(el => {
+    const a = ATT[+el.dataset.i]; if (!a) return;
+    let cv = el.querySelector('canvas');
+    if (!cv) {
+      cv = document.createElement('canvas'); cv.width = a.src.width; cv.height = a.src.height; el.appendChild(cv);
+      let start = null;
+      const pt = e => { const b = cv.getBoundingClientRect(); const t = e.touches ? e.touches[0] || e.changedTouches[0] : e; return { x: (t.clientX - b.left) * cv.width / b.width, y: (t.clientY - b.top) * cv.height / b.height }; };
+      const down = e => { e.preventDefault(); start = pt(e); };
+      const move = e => { if (!start) return; e.preventDefault(); const p = pt(e); paint(cv, a); const c = cv.getContext('2d'); c.strokeStyle = '#ffd400'; c.lineWidth = 3; c.strokeRect(start.x, start.y, p.x - start.x, p.y - start.y); };
+      const up = e => { if (!start) return; const p = pt(e); const r = { x: Math.min(start.x, p.x), y: Math.min(start.y, p.y), w: Math.abs(p.x - start.x), h: Math.abs(p.y - start.y) }; start = null; if (r.w > 4 && r.h > 4) a.rects.push(r); paint(cv, a); };
+      cv.onmousedown = down; cv.onmousemove = move; cv.onmouseup = up; cv.onmouseleave = up;
+      cv.addEventListener('touchstart', down, { passive: false }); cv.addEventListener('touchmove', move, { passive: false }); cv.addEventListener('touchend', up);
+    }
+    paint(cv, a);
+  });
+}
+function paint(cv, a) { const c = cv.getContext('2d'); c.drawImage(a.src, 0, 0); c.fillStyle = '#000'; a.rects.forEach(r => c.fillRect(r.x, r.y, r.w, r.h)); }
+function burned(a) { const c = document.createElement('canvas'); c.width = a.src.width; c.height = a.src.height; paint(c, a); return c.toDataURL('image/jpeg', 0.85); }
+async function addFiles(files) {
+  for (const f of files) {
+    if (ATT.length >= 8) { toast('8 attachments max'); break; }
+    const kind = kindOf(f), a = { name: f.name || 'pasted picture.png', kind, rects: [] };
+    try {
+      if (kind === 'image') a.src = await loadImage(f);
+      else if (kind === 'heic') { a.bad = true; a.note = 'iPhone HEIC photos cannot be opened in the browser. On the phone: Settings → Camera → Formats → Most Compatible, or screenshot the photo.'; }
+      else if (kind === 'legacy') { a.bad = true; a.note = 'Old .doc/.xls/.ppt format. Open it and Save As .docx/.xlsx/.pptx, or save as PDF.'; }
+      else if (kind === 'other') { a.bad = true; a.note = 'This file type cannot be read. Use a picture, PDF, Word, Excel, PowerPoint, CSV or text file.'; }
+      else { const r = await extractText(f, kind); a.text = r.text; a.note = r.note; if (!r.text) a.bad = true; }
+    } catch (e) { a.bad = true; a.note = 'Could not read this file: ' + e.message; }
+    ATT.push(a);
+  }
+  renderAtt();
+}
+function renderAtt() {
+  const host = $('#attlist'); if (!host) return;
+  const tmp = document.createElement('div'); tmp.innerHTML = attachPanel();
+  host.replaceWith(tmp.querySelector('#attlist')); drawAtt();
+}
+const attDocsText = () => ATT.filter(a => a.text && !a.bad).map(a => `--- From ${a.name} ---\n${a.text}`).join('\n\n');
+
 const aiSeg = () => `<button data-ai="A" class="${S.aiMode === 'A' ? 'on' : ''}">A · Offline</button><button data-ai="B" class="${S.aiMode === 'B' ? 'on' : ''}">B · AI</button>`;
 
 /* ---------- Preview (wizard form + designer + legend) ---------- */
@@ -592,14 +654,23 @@ document.addEventListener('click', async e => {
     case 'genflow': S.recipeId = 'custom'; S.view = 'preview'; S.wzStep = 0; S.gstep = 0; S.sel = null; delete S.data.custom; save(); return route();
     case 'plain2blocks': {
       S.plain = $('#plain').value; save();
-      let s = null;
+      const docs = attDocsText(), imgs = ATT.filter(a => a.kind === 'image' && a.src);
+      if (!S.plain.trim() && !docs && !imgs.length) return toast('Describe the flow or attach something first');
+      let s = null; attSeen = [];
       if (S.aiMode === 'B') {
-        t.disabled = true; t.textContent = 'Asking AI…';
-        try { const res = await fetch('/api/ai', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode: 'blocks', text: S.plain }) }); const j = await res.json(); if (j.sentence) s = Object.assign(emptySentence(), j.sentence); }
-        catch { toast('AI unavailable, so the offline matcher was used'); }
-      }
-      S.sentence = s || matchPlain(S.plain); S.newTab = 'sentence'; save(); return route();
+        if (ATT.length && !($('#attc1')?.checked && $('#attc2')?.checked)) return toast('Tick both privacy boxes under the attachments first');
+        t.disabled = true; t.textContent = imgs.length ? 'Reading pictures…' : 'Asking AI…';
+        try {
+          const res = await fetch('/api/ai', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode: 'blocks', text: S.plain, docs, images: imgs.slice(0, 3).map(burned) }) });
+          const j = await res.json(); if (j.sentence) s = Object.assign(emptySentence(), j.sentence); attSeen = j.seen || [];
+          if (imgs.length > 3) toast('Only the first 3 pictures were read');
+          if (j.error) toast(j.error);
+        } catch { toast('AI unavailable, so the offline matcher was used'); }
+      } else if (imgs.length && !docs && !S.plain.trim()) return toast('Pictures need Mode B (AI). Or type a description.');
+      S.sentence = s || matchPlain([S.plain, docs].filter(Boolean).join('\n')); S.newTab = 'sentence'; save(); return route();
     }
+    case 'attrm': ATT.splice(+d.i, 1); return renderAtt();
+    case 'attundo': { const a = ATT[+d.i]; a.rects.pop(); return drawAtt(); }
     case 'undo': redactRects.pop(); return drawRedact();
     case 'clearimg': redactImg = null; redactRects = []; return route();
   }
@@ -616,6 +687,7 @@ document.addEventListener('input', e => {
     if (t.tagName === 'SELECT') route();
     return;
   }
+  if (d.atttxt !== undefined) { ATT[+d.atttxt].text = t.value; return; }
   if (t.id === 'errtxt') { t.className = 'ta ' + (t.value ? 'st-user' : ''); return showErrMatches(matchErrors(t.value)); }
   if (d.sb) {
     const s = S.sentence;
@@ -629,11 +701,21 @@ document.addEventListener('input', e => {
 });
 
 document.addEventListener('change', e => {
+  if (e.target.id === 'attfile') { addFiles([...e.target.files]); e.target.value = ''; return; }
   if (e.target.id !== 'lbfile' || !e.target.files[0]) return;
   const f = e.target.files[0], rd = new FileReader();
   rd.onload = () => lbLoad(rd.result, ($('#lbtitle')?.value || '').trim() || f.name.replace(/\.\w+$/, ''));
   rd.readAsText(f);
 });
+
+document.addEventListener('paste', e => {
+  if (!$('#attdrop') || /INPUT|TEXTAREA/.test(document.activeElement.tagName) && !e.clipboardData.files.length) return;
+  const files = [...e.clipboardData.files]; if (!files.length) return;
+  e.preventDefault(); addFiles(files);
+});
+document.addEventListener('dragover', e => { const z = e.target.closest && e.target.closest('#attdrop'); if (z) { e.preventDefault(); z.classList.add('over'); } });
+document.addEventListener('dragleave', e => { const z = e.target.closest && e.target.closest('#attdrop'); if (z) z.classList.remove('over'); });
+document.addEventListener('drop', e => { const z = e.target.closest && e.target.closest('#attdrop'); if (!z) return; e.preventDefault(); z.classList.remove('over'); addFiles([...e.dataTransfer.files]); });
 
 document.addEventListener('keydown', e => {
   if (!S.recipeId || (S.view !== 'guided' && S.view !== 'compact') || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;

@@ -18,6 +18,10 @@ const BLOCKS = `Convert the user's description of an automation into JSON only, 
 Schema: {"name":string,"trigger":one of [schedule,manual,spItem,spItemMod,spFile,email,form,teamsMsg],"get":one of ["",excelRows,spItems,spFiles,events,onenotePages,pbiQuery,groupMembers],"loop":boolean,"condField":string,"condOp":one of ["is equal to","is not equal to","is less than or equal to","is greater than","contains"],"condVal":string,"actions":array of [teamsPost,email,spCreate,spUpsert,excelAdd,planner,event,onenotePage,groupAdd,htmlTable,approval,pdf]}
 Use "" for anything unknown. Never use premium actions.`;
 
+const SEE = `This picture shows part of a work process someone wants to automate with Microsoft Power Automate. It may be a whiteboard sketch, a screenshot of an Excel tracker or SharePoint list, an email, a form, or an order document.
+In under 120 words, describe only what matters for building the automation: what starts it, where the data lives (file or list names, column headers), any rules or dates, and what should happen.
+Black boxes are redactions: ignore them. Never repeat personal names, ID numbers, phone numbers or email addresses.`;
+
 const json = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { 'content-type': 'application/json' } });
 
 async function run(env, model, input) {
@@ -44,11 +48,22 @@ export async function onRequestPost({ request, env }) {
       return json({ answer: out.response || out.result?.response || JSON.stringify(out) });
     }
     if (body.mode === 'blocks') {
-      const out = await run(env, TEXT, { messages: [{ role: 'system', content: BLOCKS }, { role: 'user', content: text }], max_tokens: 400 });
+      const docs = String(body.docs || '').slice(0, 12000);
+      const imgs = (Array.isArray(body.images) ? body.images : []).slice(0, 3);
+      const seen = [];
+      for (const im of imgs) {
+        const m = /^data:image\/\w+;base64,(.+)$/.exec(im || '');
+        if (!m || m[1].length > 4_000_000) continue;
+        const bytes = [...Uint8Array.from(atob(m[1]), c => c.charCodeAt(0))];
+        const o = await run(env, VISION, { messages: [{ role: 'system', content: SEE }, { role: 'user', content: 'Describe the process in this picture.' }], image: bytes, max_tokens: 300 });
+        seen.push(String(o.response || o.result?.response || '').trim());
+      }
+      const prompt = [text && 'Description:\n' + text, docs && 'Attached documents:\n' + docs, seen.length && 'Attached pictures show:\n' + seen.join('\n')].filter(Boolean).join('\n\n');
+      const out = await run(env, TEXT, { messages: [{ role: 'system', content: BLOCKS }, { role: 'user', content: prompt || 'Unknown' }], max_tokens: 400 });
       const raw = out.response || '';
       const j = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1));
       if (!Array.isArray(j.actions) || !j.actions.length) j.actions = [''];
-      return json({ sentence: j });
+      return json({ sentence: j, seen });
     }
     const out = await run(env, TEXT, { messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: text }], max_tokens: 900 });
     return json({ answer: out.response });

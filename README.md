@@ -7,6 +7,7 @@ links to Microsoft Learn.
 - **Flow Wizard**: pick a recipe, build a sentence, or describe the flow in plain English. You get a
   realistic designer preview with every field called out (red = still needed, green = you filled it,
   sky blue = the tool filled it), optional dependency arrows, and an immersive Guided Build.
+- **Plain-English drafts** can take pictures (whiteboard photos, screenshots) and documents (PDF, Word, Excel, PowerPoint, CSV). Documents are read in the browser and shown as editable text; pictures get black-box redaction and only go to the AI in Mode B after two confirmations.
 - **Error Help**: Mode A matches pasted error text offline. Mode B lets AI read a **redacted** screenshot.
 - **Office Toolkit**, **OneNote**, **Line & Block** (SharePoint view JSON + a printable chart drawn from a CSV export, kept only in the browser tab), **Docs Library**.
 
@@ -37,7 +38,7 @@ the network, that's a local policy. Don't try to work around it.
 
 ## Privacy rules built in
 - Mode A never sends anything anywhere.
-- Mode B images are redacted in your browser (black boxes are burned in) and only sent after two confirmations.
+- Attachments are kept in memory only (never saved). Mode B images are redacted in your browser (black boxes are burned in) and only sent after two confirmations.
 - SSN columns are never mapped or copied. Those files match by name and are flagged for review.
 - Don't put CUI/PII into the site. It only holds file paths, list names, and column headers.
 
@@ -51,6 +52,7 @@ the network, that's a local policy. Don't try to work around it.
 | `js/designer.js` | Fake Power Automate designer, callouts, dependency arrows |
 | `js/builder.js` | Sentence builder and plain-English matcher |
 | `js/errors.js` | Offline error library |
+| `js/attach.js` | In-browser text extraction for attachments (zip/Office XML, text PDFs) |
 | `wrangler.jsonc`, `worker/index.js`, `.assetsignore` | Workers config and entry (serves the site and `/api/ai`) |
 | `functions/api/ai.js` | Workers AI endpoint for Error Help Mode B and plain-English parsing |
 | `_headers`, `robots.txt` | Security headers, no indexing |

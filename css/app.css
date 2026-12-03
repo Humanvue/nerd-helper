@@ -296,3 +296,9 @@ details.alt summary{color:var(--pa);cursor:pointer}
   .lb-box,.lb-k{-webkit-print-color-adjust:exact;print-color-adjust:exact}
   @page{size:landscape;margin:10mm}
 }
+/* attachments on the plain-English draft */
+.drop.att{min-height:84px;margin-top:10px}.drop.att.over{border-color:var(--army);background:var(--army-lt)}
+.att-item{border:1px solid var(--line);border-radius:8px;padding:8px;margin-top:8px;background:#fff}
+.att-h{display:flex;gap:6px;align-items:center;margin-bottom:6px}.att-h>span{flex:1;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.att-img canvas{max-width:100%;max-height:420px;cursor:crosshair;display:block;border:1px solid var(--line);touch-action:none}
+.ta.att-txt{min-height:90px;font-size:12px}
