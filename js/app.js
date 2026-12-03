@@ -122,24 +122,27 @@ function pageNewFlow() {
   if (S.newTab === 'plain') drawAtt();
 }
 /* ---------- attachments for the plain-English draft (memory only, never saved) ---------- */
-let ATT = [], attSeen = [];
+const ATTS = { wizard: [], errors: [] }; let attSeen = [];
+const onErrors = () => location.hash.startsWith('#/errors');
+const atts = () => ATTS[onErrors() ? 'errors' : 'wizard'];
 const ATT_ICON = { image: '🖼️', docx: '📄', xlsx: '📊', pptx: '📽️', pdf: '📕', text: '📝' };
 function attachPanel() {
-  const imgs = ATT.filter(a => a.kind === 'image').length;
-  return `<div class="drop att" id="attdrop"><div>📎 <b>Add pictures or documents</b>: drop here, paste (Ctrl+V), or <label class="btn sm"><input type="file" id="attfile" multiple hidden
-      accept="image/*,.pdf,.docx,.xlsx,.xlsm,.pptx,.txt,.csv,.tsv,.md">choose files</label>
-    <br><span class="small muted">Photos, screenshots, PDF, Word, Excel, PowerPoint, CSV, text. Read in this browser tab and never saved.</span></div></div>
-  <div id="attlist">${ATT.map((a, i) => `<div class="att-item"><div class="att-h"><span>${ATT_ICON[a.kind] || '📎'} <b>${esc(a.name)}</b></span>
-      ${a.kind === 'image' ? `<button class="btn sm" data-act="attundo" data-i="${i}">↶ Undo box</button>` : ''}<button class="btn sm" data-act="attrm" data-i="${i}">✕ Remove</button></div>
+  const imgs = atts().filter(a => a.kind === 'image').length;
+  const err = onErrors();
+  return `<div class="drop att" id="attdrop"><div>📎 <b>${err ? 'Add documents' : 'Add pictures or documents'}</b>: drop here${err ? '' : ', paste (Ctrl+V)'}, or <label class="btn sm"><input type="file" id="attfile" multiple hidden
+      accept="${err ? '' : 'image/*,'}.pdf,.docx,.xlsx,.xlsm,.pptx,.txt,.log,.json,.csv,.tsv,.md">choose files</label>
+    <br><span class="small muted">${err ? 'Error text saved to a file, flow code (Peek code / Code view saved as .json or .txt), run history CSV, PDF, Word, Excel, PowerPoint.' : 'Photos, screenshots, PDF, Word, Excel, PowerPoint, CSV, text.'} Read in this browser tab and never saved.</span></div></div>
+  <div id="attlist">${atts().map((a, i) => `<div class="att-item"><div class="att-h"><span>${ATT_ICON[a.kind] || '📎'} <b>${esc(a.name)}</b></span>
+      ${a.kind === 'image' && a.src ? `<button class="btn sm" data-act="attundo" data-i="${i}">↶ Undo box</button>` : ''}<button class="btn sm" data-act="attrm" data-i="${i}">✕ Remove</button></div>
     ${a.note ? `<div class="note${a.bad ? ' bad' : ''}">${esc(a.note)}</div>` : ''}
-    ${a.kind === 'image' ? `<div class="att-img" data-i="${i}"></div><div class="small muted">Drag boxes over names, DoD IDs, emails and anything sensitive. ${S.aiMode === 'A' ? '<b>Switch to Mode B to have this picture read.</b>' : ''}</div>`
+    ${a.kind === 'image' && a.src ? `<div class="att-img" data-i="${i}"></div><div class="small muted">Drag boxes over names, DoD IDs, emails and anything sensitive. ${S.aiMode === 'A' ? '<b>Switch to Mode B to have this picture read.</b>' : ''}</div>`
       : a.text !== undefined && !a.bad ? `<textarea class="ta att-txt" data-atttxt="${i}" rows="5">${esc(a.text)}</textarea><div class="small muted">This is all that will be used. Delete anything sensitive or off-topic.</div>` : ''}</div>`).join('')}
-  ${S.aiMode === 'B' && ATT.length ? `<label class="small" style="display:block;margin-top:8px"><input type="checkbox" id="attc1"> I removed or blacked out all names, DoD IDs, emails, and unit data${imgs ? ' (black boxes on pictures)' : ''}.</label>
+  ${S.aiMode === 'B' && atts().length && !onErrors() ? `<label class="small" style="display:block;margin-top:8px"><input type="checkbox" id="attc1"> I removed or blacked out all names, DoD IDs, emails, and unit data${imgs ? ' (black boxes on pictures)' : ''}.</label>
     <label class="small" style="display:block"><input type="checkbox" id="attc2"> None of this is CUI.</label>` : ''}</div>`;
 }
 function drawAtt() {
   document.querySelectorAll('.att-img').forEach(el => {
-    const a = ATT[+el.dataset.i]; if (!a) return;
+    const a = atts()[+el.dataset.i]; if (!a) return;
     let cv = el.querySelector('canvas');
     if (!cv) {
       cv = document.createElement('canvas'); cv.width = a.src.width; cv.height = a.src.height; el.appendChild(cv);
@@ -158,16 +161,17 @@ function paint(cv, a) { const c = cv.getContext('2d'); c.drawImage(a.src, 0, 0);
 function burned(a) { const c = document.createElement('canvas'); c.width = a.src.width; c.height = a.src.height; paint(c, a); return c.toDataURL('image/jpeg', 0.85); }
 async function addFiles(files) {
   for (const f of files) {
-    if (ATT.length >= 8) { toast('8 attachments max'); break; }
+    if (atts().length >= 8) { toast('8 attachments max'); break; }
     const kind = kindOf(f), a = { name: f.name || 'pasted picture.png', kind, rects: [] };
     try {
-      if (kind === 'image') a.src = await loadImage(f);
+      if (kind === 'image' && onErrors()) { a.bad = true; a.note = S.aiMode === 'B' ? 'Pictures go in the screenshot box above, so you can black out sensitive parts.' : 'Switch to Mode B (AI) to send a redacted screenshot.'; }
+      else if (kind === 'image') a.src = await loadImage(f);
       else if (kind === 'heic') { a.bad = true; a.note = 'iPhone HEIC photos cannot be opened in the browser. On the phone: Settings → Camera → Formats → Most Compatible, or screenshot the photo.'; }
       else if (kind === 'legacy') { a.bad = true; a.note = 'Old .doc/.xls/.ppt format. Open it and Save As .docx/.xlsx/.pptx, or save as PDF.'; }
       else if (kind === 'other') { a.bad = true; a.note = 'This file type cannot be read. Use a picture, PDF, Word, Excel, PowerPoint, CSV or text file.'; }
       else { const r = await extractText(f, kind); a.text = r.text; a.note = r.note; if (!r.text) a.bad = true; }
     } catch (e) { a.bad = true; a.note = 'Could not read this file: ' + e.message; }
-    ATT.push(a);
+    atts().push(a);
   }
   renderAtt();
 }
@@ -175,8 +179,9 @@ function renderAtt() {
   const host = $('#attlist'); if (!host) return;
   const tmp = document.createElement('div'); tmp.innerHTML = attachPanel();
   host.replaceWith(tmp.querySelector('#attlist')); drawAtt();
+  if (onErrors()) errAttChanged();
 }
-const attDocsText = () => ATT.filter(a => a.text && !a.bad).map(a => `--- From ${a.name} ---\n${a.text}`).join('\n\n');
+const attDocsText = () => atts().filter(a => a.text && !a.bad).map(a => `--- From ${a.name} ---\n${a.text}`).join('\n\n');
 
 const aiSeg = () => `<button data-ai="A" class="${S.aiMode === 'A' ? 'on' : ''}">A · Offline</button><button data-ai="B" class="${S.aiMode === 'B' ? 'on' : ''}">B · AI</button>`;
 
@@ -400,21 +405,23 @@ function renderCompact(r, head) {
 /* ================= ERROR HELP ================= */
 let redactRects = [], redactImg = null;
 function pageErrors() {
-  app().innerHTML = `<div class="page"><h1>Error Help</h1><p class="lead">Paste an error message (Mode A, works offline), or switch to Mode B to have AI read a <b>redacted</b> screenshot.</p>
+  app().innerHTML = `<div class="page"><h1>Error Help</h1><p class="lead">Paste an error message or attach a document (Mode A, works offline), or switch to Mode B to have AI read a <b>redacted</b> screenshot and your documents.</p>
     <div class="seg" style="margin-bottom:14px">${aiSeg()}</div>
     ${S.aiMode === 'A' ? `<div class="grid2"><div><textarea class="ta st-user" id="errtxt" placeholder="Paste the error text from the failed run here…"></textarea>
-      <p class="small muted">Tip: in a failed run, click the red ✖ card → copy the message from <b>Outputs / body / error</b>.</p></div><div id="errout"><div class="card small muted">Matches appear here as you type.</div>
+      <p class="small muted">Tip: in a failed run, click the red ✖ card → copy the message from <b>Outputs / body / error</b>.</p>
+      ${attachPanel()}</div><div id="errout"><div class="card small muted">Matches appear here as you type or attach.</div>
       <div class="card" style="margin-top:12px"><b>Browse all ${ERRORS.length} known problems</b><ul class="small">${ERRORS.map(e => `<li><a href="#" data-err="${e.id}">${esc(e.title)}</a></li>`).join('')}</ul></div></div></div>`
     : `<div class="grid2"><div>
       <div class="drop" id="drop"><div>📷 <b>Paste a screenshot</b> (Ctrl+V) or <label class="btn sm"><input type="file" accept="image/*" id="imgfile" hidden>choose a file</label><br><span class="small">Then drag boxes over anything sensitive.</span></div></div>
       <div style="display:flex;gap:8px;margin:10px 0"><button class="btn sm" data-act="undo">↶ Undo box</button><button class="btn sm" data-act="clearimg">Clear</button></div>
       <textarea class="ta" id="aiq" style="min-height:70px" placeholder="(optional) What were you trying to do? Do not include names, IDs, or CUI."></textarea>
-      <label class="small" style="display:block;margin-top:8px"><input type="checkbox" id="c1"> I blacked out all names, DoD IDs, emails, SharePoint URLs, and unit data.</label>
-      <label class="small" style="display:block"><input type="checkbox" id="c2"> This screenshot contains no CUI.</label>
-      <button class="btn pri" id="sendai" style="margin-top:10px" disabled>Send redacted image to AI</button>
-      <p class="small muted">Redaction is burned into the pixels in your browser before upload. The original never leaves this page.</p></div>
+      ${attachPanel()}
+      <label class="small" style="display:block;margin-top:8px"><input type="checkbox" id="c1"> I blacked out or deleted all names, DoD IDs, emails, SharePoint URLs, and unit data (screenshot and document text).</label>
+      <label class="small" style="display:block"><input type="checkbox" id="c2"> Nothing I'm sending is CUI.</label>
+      <button class="btn pri" id="sendai" style="margin-top:10px" disabled>Send to AI</button>
+      <p class="small muted">Send a screenshot, documents, or both. Redaction is burned into the pixels in your browser before upload, and only the document text shown in the boxes is sent. The originals never leave this page.</p></div>
       <div><div class="note info">AI answers can be wrong. Every fix should point back to a Microsoft Learn page. Check before you change a production flow.</div><div id="aiout"></div></div></div>`}</div>`;
-  if (S.aiMode === 'B') initRedactor();
+  if (S.aiMode === 'B') initRedactor(); else if (atts().length) { drawAtt(); errAttChanged(); }
 }
 
 function showErrMatches(list) {
@@ -426,14 +433,13 @@ function showErrMatches(list) {
 
 function initRedactor() {
   const drop = $('#drop');
-  const load = file => { const img = new Image(); img.onload = () => { redactImg = img; redactRects = []; drawRedact(); }; img.src = URL.createObjectURL(file); };
+  const load = file => { const img = new Image(); img.onload = () => { redactImg = img; redactRects = []; drawRedact(); errAttChanged(); }; img.src = URL.createObjectURL(file); };
   $('#imgfile').onchange = e => e.target.files[0] && load(e.target.files[0]);
   document.onpaste = e => { if (location.hash !== '#/errors' || S.aiMode !== 'B') return; const it = [...e.clipboardData.items].find(x => x.type.startsWith('image/')); if (it) load(it.getAsFile()); };
-  const upd = () => { $('#sendai').disabled = !(redactImg && $('#c1').checked && $('#c2').checked); };
-  $('#c1').onchange = upd; $('#c2').onchange = upd;
+  $('#c1').onchange = errAttChanged; $('#c2').onchange = errAttChanged;
   $('#sendai').onclick = sendAI;
   if (redactImg) drawRedact();
-  drop.dataset.ready = '1';
+  drop.dataset.ready = '1'; errAttChanged();
 }
 function drawRedact() {
   const drop = $('#drop'); if (!drop || !redactImg) return;
@@ -451,12 +457,20 @@ function drawRedact() {
   const c = cv.getContext('2d'); c.drawImage(redactImg, 0, 0, cv.width, cv.height);
   c.fillStyle = '#000'; redactRects.forEach(r => c.fillRect(r.x, r.y, r.w, r.h));
 }
+// Error Help: re-match (Mode A) or re-check the send button (Mode B) when text or attachments change.
+function errAttChanged() {
+  const docs = attDocsText();
+  if (S.aiMode === 'A') { const t = $('#errtxt'); return showErrMatches(matchErrors([t ? t.value : '', docs].join('\n'))); }
+  const b = $('#sendai'); if (b) b.disabled = !((redactImg || docs) && $('#c1').checked && $('#c2').checked);
+}
 async function sendAI() {
   const cv = $('#drop canvas'); const out = $('#aiout');
   out.innerHTML = '<div class="ai-out">Thinking…</div>';
-  drawRedact();
+  if (cv) drawRedact();
+  const docs = attDocsText();
+  const payload = cv ? { mode: 'image', image: cv.toDataURL('image/jpeg', 0.85), text: $('#aiq').value, docs } : { mode: 'error', text: $('#aiq').value, docs };
   try {
-    const res = await fetch('/api/ai', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode: 'image', image: cv.toDataURL('image/jpeg', 0.85), text: $('#aiq').value }) });
+    const res = await fetch('/api/ai', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
     const j = await res.json();
     out.innerHTML = `<div class="ai-out">${esc(j.answer || j.error || 'No answer.')}</div>`;
   } catch (e) { out.innerHTML = `<div class="note bad">AI is not reachable (${esc(e.message)}). Is the Workers AI binding set up? See README. Mode A still works offline.</div>`; }
@@ -654,11 +668,11 @@ document.addEventListener('click', async e => {
     case 'genflow': S.recipeId = 'custom'; S.view = 'preview'; S.wzStep = 0; S.gstep = 0; S.sel = null; delete S.data.custom; save(); return route();
     case 'plain2blocks': {
       S.plain = $('#plain').value; save();
-      const docs = attDocsText(), imgs = ATT.filter(a => a.kind === 'image' && a.src);
+      const docs = attDocsText(), imgs = atts().filter(a => a.kind === 'image' && a.src);
       if (!S.plain.trim() && !docs && !imgs.length) return toast('Describe the flow or attach something first');
       let s = null; attSeen = [];
       if (S.aiMode === 'B') {
-        if (ATT.length && !($('#attc1')?.checked && $('#attc2')?.checked)) return toast('Tick both privacy boxes under the attachments first');
+        if (atts().length && !($('#attc1')?.checked && $('#attc2')?.checked)) return toast('Tick both privacy boxes under the attachments first');
         t.disabled = true; t.textContent = imgs.length ? 'Reading pictures…' : 'Asking AI…';
         try {
           const res = await fetch('/api/ai', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode: 'blocks', text: S.plain, docs, images: imgs.slice(0, 3).map(burned) }) });
@@ -669,8 +683,8 @@ document.addEventListener('click', async e => {
       } else if (imgs.length && !docs && !S.plain.trim()) return toast('Pictures need Mode B (AI). Or type a description.');
       S.sentence = s || matchPlain([S.plain, docs].filter(Boolean).join('\n')); S.newTab = 'sentence'; save(); return route();
     }
-    case 'attrm': ATT.splice(+d.i, 1); return renderAtt();
-    case 'attundo': { const a = ATT[+d.i]; a.rects.pop(); return drawAtt(); }
+    case 'attrm': atts().splice(+d.i, 1); return renderAtt();
+    case 'attundo': { const a = atts()[+d.i]; a.rects.pop(); return drawAtt(); }
     case 'undo': redactRects.pop(); return drawRedact();
     case 'clearimg': redactImg = null; redactRects = []; return route();
   }
@@ -687,8 +701,8 @@ document.addEventListener('input', e => {
     if (t.tagName === 'SELECT') route();
     return;
   }
-  if (d.atttxt !== undefined) { ATT[+d.atttxt].text = t.value; return; }
-  if (t.id === 'errtxt') { t.className = 'ta ' + (t.value ? 'st-user' : ''); return showErrMatches(matchErrors(t.value)); }
+  if (d.atttxt !== undefined) { atts()[+d.atttxt].text = t.value; if (onErrors()) errAttChanged(); return; }
+  if (t.id === 'errtxt') { t.className = 'ta ' + (t.value ? 'st-user' : ''); return errAttChanged(); }
   if (d.sb) {
     const s = S.sentence;
     if (d.sb === 'loop') s.loop = t.checked;
@@ -709,7 +723,7 @@ document.addEventListener('change', e => {
 });
 
 document.addEventListener('paste', e => {
-  if (!$('#attdrop') || /INPUT|TEXTAREA/.test(document.activeElement.tagName) && !e.clipboardData.files.length) return;
+  if (!$('#attdrop') || onErrors() || /INPUT|TEXTAREA/.test(document.activeElement.tagName) && !e.clipboardData.files.length) return;
   const files = [...e.clipboardData.files]; if (!files.length) return;
   e.preventDefault(); addFiles(files);
 });

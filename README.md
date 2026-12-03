@@ -8,7 +8,7 @@ links to Microsoft Learn.
   realistic designer preview with every field called out (red = still needed, green = you filled it,
   sky blue = the tool filled it), optional dependency arrows, and an immersive Guided Build.
 - **Plain-English drafts** can take pictures (whiteboard photos, screenshots) and documents (PDF, Word, Excel, PowerPoint, CSV). Documents are read in the browser and shown as editable text; pictures get black-box redaction and only go to the AI in Mode B after two confirmations.
-- **Error Help**: Mode A matches pasted error text offline. Mode B lets AI read a **redacted** screenshot.
+- **Error Help**: Mode A matches pasted error text or attached documents (error text, flow code, run history CSV, PDF, Office files) offline. Mode B lets AI read a **redacted** screenshot and/or those documents.
 - **Office Toolkit**, **OneNote**, **Line & Block** (SharePoint view JSON + a printable chart drawn from a CSV export, kept only in the browser tab), **Docs Library**.
 
 No build step. It's plain HTML/CSS/JS plus a tiny Cloudflare Worker for the AI endpoint.

@@ -38,17 +38,19 @@ export async function onRequestPost({ request, env }) {
   let body;
   try { body = await request.json(); } catch { return json({ error: 'Bad request' }, 400); }
   const text = String(body.text || '').slice(0, 4000);
+  const docText = String(body.docs || '').slice(0, 12000);
+  const withDocs = t => docText ? `${t}\n\nAttached documents (error text, flow code or run history):\n${docText}` : t;
   try {
     if (body.mode === 'image') {
       const m = /^data:image\/\w+;base64,(.+)$/.exec(body.image || '');
       if (!m) return json({ error: 'No image' }, 400);
       if (m[1].length > 4_000_000) return json({ error: 'Image too large. Crop it.' }, 413);
       const bytes = [...Uint8Array.from(atob(m[1]), c => c.charCodeAt(0))];
-      const out = await run(env, VISION, { messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: 'Explain the error in this redacted Power Automate screenshot and how to fix it. ' + text }], image: bytes, max_tokens: 900 });
+      const out = await run(env, VISION, { messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: withDocs('Explain the error in this redacted Power Automate screenshot and how to fix it. ' + text) }], image: bytes, max_tokens: 900 });
       return json({ answer: out.response || out.result?.response || JSON.stringify(out) });
     }
     if (body.mode === 'blocks') {
-      const docs = String(body.docs || '').slice(0, 12000);
+      const docs = docText;
       const imgs = (Array.isArray(body.images) ? body.images : []).slice(0, 3);
       const seen = [];
       for (const im of imgs) {
@@ -65,7 +67,7 @@ export async function onRequestPost({ request, env }) {
       if (!Array.isArray(j.actions) || !j.actions.length) j.actions = [''];
       return json({ sentence: j, seen });
     }
-    const out = await run(env, TEXT, { messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: text }], max_tokens: 900 });
+    const out = await run(env, TEXT, { messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: withDocs(text || 'Explain the error in the attached documents and how to fix it.') }], max_tokens: 900 });
     return json({ answer: out.response });
   } catch (e) {
     return json({ error: 'AI error: ' + e.message }, 502);
