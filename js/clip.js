@@ -2,7 +2,7 @@
 // puts on the clipboard when you copy a Scope (mslaNode / isScopeNode), so a
 // whole box of actions can be pasted with + → "Paste an action".
 // Format taken from the open-source designer (Azure/LogicAppsUX, copypaste.ts).
-import { ALERT } from './recipes.js';
+import { ALERT, TZ_LABEL } from './recipes.js';
 
 const API = c => ({ apiId: `/providers/Microsoft.PowerApps/apis/${c}`, connectionName: c });
 const ex = e => '@' + String(e).replace(/^@/, '');          // whole-value expression
@@ -155,6 +155,7 @@ function genericTry(r, R) {
         const p = {}; if (T === 'Update event (V4)') p.id = val(F(n, 'id'));
         const map = { subj: 'subject', start: 'start', end: 'end', tz: 'timeZone', att: 'requiredAttendees', loc: 'location', body: 'body' };
         Object.entries(map).forEach(([id, k]) => { if (has(id)) p['item/' + k] = val(F(n, id)); });
+        if (p['item/timeZone'] && TZ_LABEL[p['item/timeZone']]) p['item/timeZone'] = TZ_LABEL[p['item/timeZone']];
         if (has('resp')) p['item/responseRequested'] = /^y/i.test(raw(F(n, 'resp')));
         notes.add(`${n.title}: pick your Calendar id (usually “Calendar”) from the dropdown.`);
         return conn(T, p); }

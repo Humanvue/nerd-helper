@@ -498,7 +498,7 @@ function calSyncRecipe() {
     { id: 'subj', label: 'Subject', req: true, kind: 'auto', v: c('colTitle'), expr: true },
     { id: 'start', label: 'Start time', req: true, kind: 'auto', v: dt('colStart'), expr: true, why: 'Plain local time, no “Z”. The Time zone field says which zone.' },
     { id: 'end', label: 'End time', req: true, kind: 'auto', v: dt('colEnd'), expr: true },
-    { id: 'tz', label: 'Time zone', req: true, kind: 'user', v: '{{tz}}' },
+    { id: 'tz', label: 'Time zone', req: true, kind: 'user', v: '{{tz}}', why: 'In this card’s dropdown it’s labelled like “(UTC-05:00) Eastern Time (US & Canada)”.' },
     { id: 'att', label: 'Required attendees', kind: 'auto', v: att, expr: true, why: 'The row’s Attendees column, or your default invite list.' },
     { id: 'loc', label: 'Location', kind: 'auto', v: c('colLoc'), expr: true },
     { id: 'body', label: 'Body', kind: 'auto', v: body, expr: true },
@@ -728,7 +728,7 @@ function calSyncRecipe() {
   add({ ch: 4, screen: 'designer', show: upTo('cNew'), sel: 'cNew', panel: 'params', target: '[data-node="cNew"]', title: 'Is it new?',
     do: ['**Condition** → rename [[v:New event?]]', `Left (fx): [[v:${isNew}]] · **is equal to** · Right (fx): [[v:true]]`] });
   add({ ch: 4, screen: 'designer', show: upTo('crt'), sel: 'crt', panel: 'params', target: '[data-node="crt"]', title: 'True → create the meeting',
-    do: ['In **True**: **Create event (V4)** (Office 365 Outlook) → rename [[v:Create meeting]]', 'Calendar id: **Calendar**', `Subject [[v:${c('colTitle')}]] · Start [[v:${dt('colStart')}]] · End [[v:${dt('colEnd')}]]`, 'Time zone: [[v:{{tz}}]]', `Required attendees [[v:${att}]]`, `Location [[v:${c('colLoc')}]] · Body [[v:${body}]]`, 'Show all → Response requested: **No**'], doc: 'outlook' });
+    do: ['In **True**: **Create event (V4)** (Office 365 Outlook) → rename [[v:Create meeting]]', 'Calendar id: **Calendar**', `Subject [[v:${c('colTitle')}]] · Start [[v:${dt('colStart')}]] · End [[v:${dt('colEnd')}]]`, 'Time zone: pick the dropdown entry for [[v:{{tz}}]], e.g. “(UTC-05:00) Eastern Time (US & Canada)”', `Required attendees [[v:${att}]]`, `Location [[v:${c('colLoc')}]] · Body [[v:${body}]]`, 'Show all → Response requested: **No**'], doc: 'outlook' });
   add({ ch: 4, screen: 'designer', show: upTo('lnew'), sel: 'lnew', panel: 'params', target: '[data-node="lnew"]', title: 'Write it to memory',
     do: ['Under it: **Create item** (SharePoint) → rename [[v:Log new meeting]] → list [[v:{{logList}}]]', `Title [[v:${key}]]`, "EventId [[v:outputs('Create_meeting')?['body/id']]]", "Fingerprint [[v:outputs('Fingerprint')]]", `Start [[v:${dt('colStart')}]]`] });
 
@@ -1380,6 +1380,16 @@ function lineBlockRecipe() {
 const FLOW = "workflow()?['tags']?['flowDisplayName']";
 const FIRST_FAIL = "first(body('Failed_steps'))";
 const ERR_MSG = `coalesce(${FIRST_FAIL}?['error']?['message'], ${FIRST_FAIL}?['outputs']?['body']?['error']?['message'], 'Open the run to see the details.')`;
+// Outlook's Create/Update event "Time zone" only accepts its dropdown labels, not the
+// Windows IDs that Recurrence and convertFromUtc() use (DoD import error, Dec 2026).
+export const TZ_LABEL = {
+  'Eastern Standard Time': '(UTC-05:00) Eastern Time (US & Canada)', 'Central Standard Time': '(UTC-06:00) Central Time (US & Canada)',
+  'Mountain Standard Time': '(UTC-07:00) Mountain Time (US & Canada)', 'US Mountain Standard Time': '(UTC-07:00) Arizona',
+  'Pacific Standard Time': '(UTC-08:00) Pacific Time (US & Canada)', 'Alaskan Standard Time': '(UTC-09:00) Alaska',
+  'Hawaiian Standard Time': '(UTC-10:00) Hawaii', 'W. Europe Standard Time': '(UTC+01:00) Amsterdam, Berlin, Bern, Rome, Stockholm, Vienna',
+  'Korea Standard Time': '(UTC+09:00) Seoul', 'Tokyo Standard Time': '(UTC+09:00) Osaka, Sapporo, Tokyo',
+};
+
 export const ALERT = {
   failC: "@or(equals(item()?['status'], 'Failed'), equals(item()?['status'], 'TimedOut'))",
   runLink: "concat('https://make.powerautomate.appsplatform.us/environments/', workflow()?['tags']?['environmentName'], '/flows/', workflow()?['tags']?['logicAppName'], '/runs/', workflow()?['run']?['name'])",
