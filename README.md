@@ -18,6 +18,8 @@ links to Microsoft Learn.
 
 **Flow package** (experimental, recipe Preview): downloads the whole flow (Recurrence trigger + Try + Catch, your values filled in) as a .zip for **My flows → Import → Import Package (Legacy)**. The layout matches real exported packages. On import you choose Create as new or Update and pick your connections. Built in the browser tab; nothing is uploaded. Needs the Environment Maker role and isn't available if your admin forces new flows into Dataverse solutions.
 
+**Pre-fill from attachments** (Plain-English drafts): attached documents are scanned in the browser for SharePoint links (site, list, library, folder, file path, including sharing links), document names, table column headers and key columns (DoD ID, IPPSA, GCSS, email). A "Found in your attachments" box shows what was found; fields in drafts **and** the built-in recipes offer these as suggestions, and draft fields with exactly one match are filled in. SSN columns are never offered. Personal OneDrive links are skipped.
+
 **Move settings** (header link): export your recipe values to a small JSON file at home and import it on your work computer. Attachments and chart data are never included.
 
 No build step. It's plain HTML/CSS/JS plus a tiny Cloudflare Worker for the AI endpoint.
@@ -62,6 +64,7 @@ the network, that's a local policy. Don't try to work around it.
 | `js/builder.js` | Sentence builder and plain-English matcher |
 | `js/errors.js` | Offline error library |
 | `js/clip.js` | Copy actions (experimental): pasteable Scope JSON for the new designer |
+| `js/prefill.js` | Pre-fill: SharePoint links, document names, headers and key columns found in attachments |
 | `js/flowpkg.js` | Flow package (experimental): Import Package (Legacy) .zip, built and zipped in the browser |
 | `js/attach.js` | In-browser text extraction for attachments (zip/Office XML, text PDFs) |
 | `wrangler.jsonc`, `worker/index.js`, `.assetsignore` | Workers config and entry (serves the site and `/api/ai`) |

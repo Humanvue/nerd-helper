@@ -91,7 +91,7 @@ export function sentenceToRecipe(s) {
     const fields = (item.fields || []).map(f => {
       if (f.kind === 'user') {
         const iid = `${item.id}_${f.id}_${badge}`;
-        inputs.push({ id: iid, label: `${item.card} → ${f.label}`, req: !f.opt, ph: f.ph });
+        inputs.push({ id: iid, fid: f.id, label: `${item.card} → ${f.label}`, req: !f.opt, ph: f.ph });
         return { id: f.id, label: f.label, req: !f.opt, kind: 'user', v: `{{${iid}}}` };
       }
       return { id: f.id, label: f.label, kind: 'auto', v: f.v, expr: f.expr };

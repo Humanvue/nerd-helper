@@ -6,6 +6,7 @@ import { esc, fmt, resolve, renderDesigner, renderLegend, drawDeps, docLink, all
 import { kindOf, extractText, loadImage, extractTables, tablesFromHtml, extractRows, parseDelimited, readFlowZip } from './attach.js';
 import { clipBlocks } from './clip.js';
 import { flowPackage, zip } from './flowpkg.js';
+import { scanAttachments, suggest, autoFill, foundAnything } from './prefill.js';
 import { emptySentence, renderSentence, matchPlain, sentenceMissing, sentenceToRecipe } from './builder.js';
 
 /* ---------------- state ---------------- */
@@ -140,7 +141,27 @@ function attachPanel() {
     ${a.kind === 'image' && a.src ? `<div class="att-img" data-i="${i}"></div><div class="small muted">Drag boxes over names, DoD IDs, emails and anything sensitive. ${S.aiMode === 'A' ? '<b>Switch to Mode B to have this picture read.</b>' : ''}</div>`
       : a.text !== undefined && !a.bad ? `<textarea class="ta att-txt" data-atttxt="${i}" rows="5">${esc(a.text)}</textarea><div class="small muted">This is all that will be used. Delete anything sensitive or off-topic.</div>` : ''}</div>`).join('')}
   ${S.aiMode === 'B' && atts().length && !onErrors() ? `<label class="small" style="display:block;margin-top:8px"><input type="checkbox" id="attc1"> I removed or blacked out all names, DoD IDs, emails, and unit data${imgs ? ' (black boxes on pictures)' : ''}.</label>
-    <label class="small" style="display:block"><input type="checkbox" id="attc2"> None of this is CUI.</label>` : ''}</div>`;
+    <label class="small" style="display:block"><input type="checkbox" id="attc2"> None of this is CUI.</label>` : ''}
+  ${err ? '' : `<div id="attfound">${foundHTML()}</div>`}</div>`;
+}
+/* ---------- Pre-fill from attachments (links, document names, headers, keys) ---------- */
+const found = () => scanAttachments(ATTS.wizard);
+function foundHTML() {
+  const f = found(); if (!foundAnything(f)) return '';
+  const row = (label, arr, note = '') => arr.length ? `<div class="small"><b>${label}:</b> ${arr.map(x => `<span class="tag">${esc(x)}</span>`).join(' ')}${note ? ` <span class="muted">${note}</span>` : ''}</div>` : '';
+  return `<div class="note info found-box"><b>🔎 Found in your attachments</b> <span class="small muted">(read in this tab only; fields offer these as suggestions)</span>
+    ${row('SharePoint sites', f.sites)}${row('Lists', f.lists, 'from the link, so check it matches the list’s display name')}${row('Libraries', f.libs)}${row('Folders', f.folders)}
+    ${row('File paths', f.files)}${row('Documents', f.docs)}
+    ${f.tables.map(t => row(`Columns in ${esc(t.from)}${t.xlName ? ` (table ${esc(t.xlName)})` : ''}`, t.headers)).join('')}
+    ${row('Key columns', f.keys, 'good for matching records')}
+    ${f.ssnSkipped ? '<div class="small">🔒 An SSN column was found and is never offered.</div>' : ''}
+    ${f.onedrive ? '<div class="small muted">A personal OneDrive link was skipped. Flows should read from a SharePoint site, not someone’s OneDrive.</div>' : ''}</div>`;
+}
+let SG = 0;
+function sgList(def) {
+  if (!ATTS.wizard.length || def.type === 'select') return '';
+  const sg = suggest(found(), def.fid || def.id, def.label);
+  return sg.length ? sg.slice(0, 25) : '';
 }
 function drawAtt() {
   document.querySelectorAll('.att-img').forEach(el => {
@@ -171,7 +192,8 @@ async function addFiles(files) {
       else if (kind === 'heic') { a.bad = true; a.note = 'iPhone HEIC photos cannot be opened in the browser. On the phone: Settings → Camera → Formats → Most Compatible, or screenshot the photo.'; }
       else if (kind === 'legacy') { a.bad = true; a.note = 'Old .doc/.xls/.ppt format. Open it and Save As .docx/.xlsx/.pptx, or save as PDF.'; }
       else if (kind === 'other') { a.bad = true; a.note = 'This file type cannot be read. Use a picture, PDF, Word, Excel, PowerPoint, CSV or text file.'; }
-      else { const r = await extractText(f, kind); a.text = r.text; a.note = r.note; if (!r.text) a.bad = true; }
+      else { const r = await extractText(f, kind); a.text = r.text; a.note = r.note; if (!r.text) a.bad = true;
+        if (!onErrors() && (/^(xlsx|docx|pptx)$/.test(kind) || /\.(csv|tsv)$/i.test(f.name || ''))) { try { a.tables = (await otkHeaders(f)).map(t => ({ name: t.name, xlName: t.xlName, headers: t.headers })); } catch { a.tables = []; } } }
     } catch (e) { a.bad = true; a.note = 'Could not read this file: ' + e.message; }
     atts().push(a);
   }
@@ -279,7 +301,8 @@ function inputHTML(def, val, attrs) {
     const cur = v || def.def;
     return `<select class="${cls}" ${attrs}>${def.options.map(([k, l]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
   }
-  return `<input class="${cls}" ${attrs} value="${esc(v)}" placeholder="${esc(def.def ?? def.ph ?? '')}">`;
+  const sg = sgList(def), lid = sg ? `sg${++SG}` : '';
+  return `<input class="${cls}" ${attrs} value="${esc(v)}" placeholder="${esc(def.def ?? def.ph ?? '')}"${lid ? ` list="${lid}" title="Suggestions from your attachments: click and pick, or type"` : ''}>${lid ? `<datalist id="${lid}">${sg.map(x => `<option value="${esc(x)}">`).join('')}</datalist>` : ''}`;
 }
 
 function renderWizardForm(r, step) {
@@ -1076,7 +1099,9 @@ document.addEventListener('click', async e => {
     case 'lbprint': if (!LB) return toast('Load a chart first'); return window.print();
     case 'sheet': { const b = new Blob([buildSheet(r)], { type: 'text/plain' }); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = r.name.replace(/\W+/g, '-') + '-build-sheet.txt'; a.click(); return; }
     case 'resetsb': S.sentence = emptySentence(); save(); return route();
-    case 'genflow': S.recipeId = 'custom'; S.view = 'preview'; S.wzStep = 0; S.gstep = 0; S.sel = null; delete S.data.custom; save(); return route();
+    case 'genflow': { S.recipeId = 'custom'; S.view = 'preview'; S.wzStep = 0; S.gstep = 0; S.sel = null; delete S.data.custom;
+      const f = found(), r = sentenceToRecipe(S.sentence), filled = foundAnything(f) ? autoFill(r.inputs, rdata(r).inputs, f) : [];
+      save(); route(); if (filled.length) toast(`Filled ${filled.length} field${filled.length > 1 ? 's' : ''} from your attachments. Check them (green). Others have suggestions.`); return; }
     case 'plain2blocks': {
       S.plain = $('#plain').value; save();
       const docs = attDocsText(), imgs = atts().filter(a => a.kind === 'image' && a.src);
@@ -1137,7 +1162,7 @@ document.addEventListener('input', e => {
     return;
   }
   if (d.mt !== undefined && MT) { const r = MT.slots[+d.mt]; r[d.k] = d.k === 'Level' ? Math.max(0, parseInt(t.value, 10) || 0) : t.value; if (d.k === 'Level') t.style.marginLeft = r.Level * 10 + 'px'; return mtChart(); }
-  if (d.atttxt !== undefined) { atts()[+d.atttxt].text = t.value; if (onErrors()) errAttChanged(); return; }
+  if (d.atttxt !== undefined) { atts()[+d.atttxt].text = t.value; if (onErrors()) errAttChanged(); else { const fb = $('#attfound'); if (fb) fb.innerHTML = foundHTML(); } return; }
   if (t.id === 'errtxt') { t.className = 'ta ' + (t.value ? 'st-user' : ''); return errAttChanged(); }
   if (d.sb) {
     const s = S.sentence;
