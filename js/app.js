@@ -253,7 +253,7 @@ let CLIP = [], PKG = null;
 function pkgHTML(r, openImp) {
   if (!PKG) return '';
   const trg = r.nodes[0], hasHours = (trg.fields || []).some(f => f.id === 'hours'), hasTz = (trg.fields || []).some(f => f.id === 'tz');
-  const notes = [...PKG.notes];
+  const notes = groupNotes(PKG.notes);
   if (hasHours && !hasTz) notes.unshift('Recurrence: the hour is read as UTC. Open the trigger → Time zone → pick yours (e.g. Eastern Standard Time).');
   return `<div class="clip-b clip-pkg"><div><b>Whole flow: download a package (.zip)</b>
       <div class="small muted">Trigger + Try + Catch in one file for <b>My flows → Import → Import Package (Legacy)</b>. Uses ${esc(PKG.connectors.join(', '))}.</div>
@@ -276,7 +276,7 @@ function renderClip(r, inp) {
   const open = host.querySelector('details.clip-how:not(.clip-imp)')?.open, openImp = host.querySelector('details.clip-imp')?.open;
   const blocks = CLIP.map(b => `<div class="clip-b"><div><b>${esc(b.title)}</b><div class="small muted">${esc(b.what)}</div>
       ${b.missing.length ? `<div class="small" style="color:#d92d2d">🔴 Fill in first: ${esc(b.missing.join(', '))}</div>` : ''}
-      ${b.notes && b.notes.length ? `<div class="small"><b>After you paste:</b><ul class="clip-notes">${b.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul></div>` : ''}</div>
+      ${b.notes && b.notes.length ? `<div class="small"><b>After you paste:</b><ul class="clip-notes">${groupNotes(b.notes).map(n => `<li>${esc(n)}</li>`).join('')}</ul></div>` : ''}</div>
     <div class="clip-act"><button class="btn sm pri" data-clip="${b.id}" ${b.missing.length ? 'disabled' : ''}>📋 Copy ${esc(b.id === 'try' ? 'Try box' : 'Catch box')}</button>
       <details><summary class="small">Show the code</summary><textarea readonly class="clip-ta">${esc(b.json)}</textarea></details></div></div>`).join('');
   host.innerHTML = `<h3>📋 Copy actions &amp; flow package <span class="tag">experimental</span></h3>
@@ -389,6 +389,27 @@ function renderGuided(r, head) {
   requestAnimationFrame(() => { centerCanvas(); placeSpotlight(st); setTimeout(() => placeSpotlight(st), 120); });
 }
 
+// "A: fix" + "B: fix" → "A, B: fix" (same fix listed once)
+function groupNotes(notes) {
+  const by = new Map();
+  notes.forEach(n => { const i = n.indexOf(': '); const k = i > 0 ? n.slice(i + 2).replace(/\s*\(usually “Calendar”\)/, '') : n; if (!by.has(k)) by.set(k, []); if (i > 0) by.get(k).push(n.slice(0, i)); });
+  return [...by].map(([fix, who]) => (who.length ? `${who.join(', ')}: ${fix}` : fix));
+}
+// Guided Build, "Create the flow" chapter: offer the import shortcut instead of building by hand.
+function shortcutHTML(r, st, inp) {
+  if (!RECIPES.includes(r) || !/^create the flow$/i.test(r.chapters[st.ch] || '')) return '';
+  PKG = flowPackage(r, inp); if (!PKG) return '';
+  const testAt = r.steps.findIndex(s => /^test/i.test(r.chapters[s.ch] || ''));
+  return `<details class="shortcut"><summary>⚡ <b>Shortcut: import the whole flow instead</b> <span class="small muted">(skips chapters ${st.ch + 1} to ${r.chapters.findIndex(c => /^test/i.test(c))})</span></summary>
+    <ol class="small">
+      <li>${PKG.missing.length ? `<span style="color:#d92d2d">🔴 Fill in first: ${esc(PKG.missing.join(', '))}</span> <button class="btn sm" data-view="preview">Open Preview to fill them</button>` : '<button class="btn sm pri" data-pkg="1">⬇️ Download flow package</button>'}</li>
+      <li>Power Automate → <b>My flows</b> → <b>Import</b> → <b>Import Package (Legacy)</b> → <b>Upload</b> the .zip.</li>
+      <li><b>Import setup</b> → <b>Create as new</b>. Each connection under <b>Related resources</b> → <b>Select during import</b> → pick yours.</li>
+      <li><b>Import</b> → <b>Open flow</b>. Then fix:${groupNotes(PKG.notes).length ? `<ul class="clip-notes">${groupNotes(PKG.notes).map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ' nothing extra for this recipe.'}${(r.nodes[0].fields || []).some(f => f.id === 'hours') && !(r.nodes[0].fields || []).some(f => f.id === 'tz') ? ' Set the Recurrence <b>Time zone</b> (the hour is read as UTC).' : ''}</li>
+      <li><b>Save</b> → <b>Flow checker</b>.</li></ol>
+    ${testAt >= 0 ? `<button class="btn sm" data-goto="${testAt}">Imported it → jump to “${esc(r.chapters[r.steps[testAt].ch])}”</button>` : ''}
+    <div class="small muted" style="margin-top:4px">Import blocked or erroring? Close this and keep building step by step. Nothing is lost.</div></details>`;
+}
 function coachHTML(r, st, i, inp, compact = false) {
   const labels = Object.fromEntries((r.inputs || []).map(x => [x.id, x.label]));
   const F = s => fmt(s, inp, labels);
@@ -396,7 +417,7 @@ function coachHTML(r, st, i, inp, compact = false) {
   const copies = (st.copies || []).map(([l, v]) => `<div class="small">${esc(l)}: <span class="type auto">${esc(v)}</span><button class="cpy" data-copy="${esc(v)}">📋</button></div>`).join('');
   const terms = [...new Set([...(st.text || '').matchAll(/\[\[t:(.+?)\]\]/g), ...(st.do || []).join(' ').matchAll(/\[\[t:(.+?)\]\]/g)].map(m => m[1].toLowerCase()))];
   const tip = terms.map(t => GLOSSARY[t] ? `<div class="tip">📖 <b>${esc(t[0].toUpperCase() + t.slice(1))}</b>: ${esc(GLOSSARY[t].d)} ${docLink(GLOSSARY[t].doc)}</div>` : '').join('');
-  const body = `${st.text ? `<div>${F(st.text)}</div>` : ''}${dos}${copies ? `<div style="margin-top:6px">${copies}</div>` : ''}${tip}
+  const body = `${shortcutHTML(r, st, inp)}${st.text ? `<div>${F(st.text)}</div>` : ''}${dos}${copies ? `<div style="margin-top:6px">${copies}</div>` : ''}${tip}
     ${st.why ? `<div class="why">💡 <b>Why?</b> ${F(st.why)}</div>` : ''}${st.check ? `<div class="chk">✅ <b>Checkpoint:</b> ${F(st.check)}</div>` : ''}
     ${st.alt ? `<details class="alt"><summary>▸ Something looks different?</summary><div style="margin-top:6px">${F(st.alt)}</div></details>` : ''}
     ${st.doc ? `<div class="small" style="margin-top:8px">📘 ${docLink(st.doc)}</div>` : ''}`;
