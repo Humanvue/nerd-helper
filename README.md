@@ -14,6 +14,8 @@ links to Microsoft Learn.
 
 **Failure alerts** in every recipe: the flow is built inside a **Try** scope; a **Catch** scope (Run after: has failed / has timed out) uses `result('Try')` to email you the failed step, the error and a link to the run, then **Terminate** marks the run Failed. Microsoft's documented pattern, standard connectors only.
 
+**Copy actions** (experimental, recipe Preview): copies a whole Scope of actions as the JSON the *new* designer uses for copy/paste, so you can paste it with **+ → Paste an action**. Suspense Reminders has the full Try box; every recipe has the Catch box. Connector cards may ask you to pick your connection after pasting.
+
 **Move settings** (header link): export your recipe values to a small JSON file at home and import it on your work computer. Attachments and chart data are never included.
 
 No build step. It's plain HTML/CSS/JS plus a tiny Cloudflare Worker for the AI endpoint.
@@ -57,6 +59,7 @@ the network, that's a local policy. Don't try to work around it.
 | `js/designer.js` | Fake Power Automate designer, callouts, dependency arrows |
 | `js/builder.js` | Sentence builder and plain-English matcher |
 | `js/errors.js` | Offline error library |
+| `js/clip.js` | Copy actions (experimental): pasteable Scope JSON for the new designer |
 | `js/attach.js` | In-browser text extraction for attachments (zip/Office XML, text PDFs) |
 | `wrangler.jsonc`, `worker/index.js`, `.assetsignore` | Workers config and entry (serves the site and `/api/ai`) |
 | `functions/api/ai.js` | Workers AI endpoint for Error Help Mode B and plain-English parsing |

@@ -1070,7 +1070,8 @@ function suspenseRecipe() {
 
   return { id: 'suspense', name: 'Suspense Reminders', icon: '⏰', flowName: 'Suspense Reminders',
     summary: 'Every weekday morning: each POC gets one digest of their open taskings when one is 7/3/1/0 days out or overdue, and you get a watch list of overdue and next-day items. Reads the Tasking Tracker list.',
-    inputs, nodes, deps, chapters, steps: s };
+    inputs, nodes, deps, chapters, steps: s,
+    clipSrc: { today, odata, openC, days, email, theirsC, hitsC, remind, cols, watchCols: nodes.find(n => n.id === 'wc').yes[0].fields[1].v, to, imp, watchC } };
 }
 
 /* ------------------------------------------------------------------ */

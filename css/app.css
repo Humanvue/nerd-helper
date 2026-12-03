@@ -312,3 +312,10 @@ details.alt summary{color:var(--pa);cursor:pointer}
 .otk-t{border-top:1px dashed var(--line);padding-top:6px;margin-top:6px}.otk-t .tag{font-size:11px;margin:1px}
 .otk-fit{background:var(--army-lt);border-radius:6px;padding:6px 8px;margin-top:6px}
 .hdr-link{color:#fff;text-decoration:none;font-size:12px;padding:3px 10px;border:1px solid rgba(255,255,255,.35);border-radius:999px;margin-right:8px}.hdr-link:hover{background:rgba(255,255,255,.12)}
+/* Copy actions (experimental) */
+.clip-card h3 .tag { font-weight: 500; }
+.clip-b { display: flex; gap: 14px; justify-content: space-between; align-items: flex-start; border: 1px solid #e3e6ea; border-radius: 8px; padding: 10px 12px; margin: 8px 0; background: #fff; }
+.clip-act { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; min-width: 190px; }
+.clip-ta { width: 420px; max-width: 60vw; height: 140px; font: 11px/1.4 ui-monospace, monospace; }
+.clip-how ol { margin: 6px 0 0 18px; }
+@media print { .clip-card { display: none; } }

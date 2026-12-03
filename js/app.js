@@ -4,6 +4,7 @@ import { RECIPES, getRecipe, LB_VIEW_JSON } from './recipes.js';
 import { ERRORS, matchErrors } from './errors.js';
 import { esc, fmt, resolve, renderDesigner, renderLegend, drawDeps, docLink, allNodes } from './designer.js';
 import { kindOf, extractText, loadImage, extractTables, tablesFromHtml, extractRows, parseDelimited, readFlowZip } from './attach.js';
+import { clipBlocks } from './clip.js';
 import { emptySentence, renderSentence, matchPlain, sentenceMissing, sentenceToRecipe } from './builder.js';
 
 /* ---------------- state ---------------- */
@@ -201,7 +202,8 @@ function renderPreview(r, head) {
       <p class="small muted" id="misscount">${miss ? `🔴 ${miss} required value${miss > 1 ? 's' : ''} still empty` : '✅ All required values filled'}</p>
     </aside><div id="designer"></div></div>
     <div class="legend"><h3>Field callouts: everything you change in Power Automate
-      <span class="acts"><button class="btn sm" data-act="sheet">⬇ Download build sheet</button><button class="btn sm" data-act="print">🖨 Print</button></span></h3><div id="legend"></div></div></div>`;
+      <span class="acts"><button class="btn sm" data-act="sheet">⬇ Download build sheet</button><button class="btn sm" data-act="print">🖨 Print</button></span></h3><div id="legend"></div></div>
+    ${RECIPES.includes(r) ? '<div class="legend clip-card" id="clipcard"></div>' : ''}</div>`;
   refreshPreview(r);
 }
 
@@ -214,11 +216,37 @@ function refreshPreview(r) {
   const prevX = $('#designer .canvas')?.scrollLeft;
   $('#designer').innerHTML = renderDesigner(r, inp, { show: ['all'], sel: S.sel, panel: S.tab, depsOn: S.deps, flowName });
   $('#legend').innerHTML = renderLegend(r, inp);
+  renderClip(r, inp);
   const cv = $('#designer .canvas'); if (cv) { if (prevX == null) requestAnimationFrame(centerCanvas); else cv.scrollLeft = prevX; }
   const miss = missingCount(r);
   const mc = $('#misscount'); if (mc) mc.innerHTML = miss ? `🔴 ${miss} required value${miss > 1 ? 's' : ''} still empty` : '✅ All required values filled';
   if (S.deps && r.deps.length) requestAnimationFrame(() => drawDeps($('#host'), r.deps));
   else $('#host')?.querySelectorAll('svg.deps').forEach(x => x.remove());
+}
+
+/* ---------- Copy actions (experimental) ---------- */
+let CLIP = [];
+function renderClip(r, inp) {
+  const host = $('#clipcard'); if (!host) return;
+  CLIP = clipBlocks(r, inp);
+  const open = host.querySelector('details.clip-how')?.open;
+  const blocks = CLIP.map(b => `<div class="clip-b"><div><b>${esc(b.title)}</b><div class="small muted">${esc(b.what)}</div>
+      ${b.missing.length ? `<div class="small" style="color:#d92d2d">🔴 Fill in first: ${esc(b.missing.join(', '))}</div>` : ''}</div>
+    <div class="clip-act"><button class="btn sm pri" data-clip="${b.id}" ${b.missing.length ? 'disabled' : ''}>📋 Copy ${esc(b.id === 'try' ? 'Try box' : 'Catch box')}</button>
+      <details><summary class="small">Show the code</summary><textarea readonly class="clip-ta">${esc(b.json)}</textarea></details></div></div>`).join('');
+  host.innerHTML = `<h3>📋 Copy actions <span class="tag">experimental</span></h3>
+    <p class="small muted">Skip the typing: copy a whole box of actions and paste it into the <b>new</b> Power Automate designer. Built in this tab from your Inputs. Nothing is sent anywhere.
+    ${r.id === 'suspense' ? '' : 'For this recipe only the Catch box is ready so far. Build the rest with the Guided Build.'}</p>
+    ${blocks}
+    <details class="clip-how" ${open ? 'open' : ''}><summary><b>How to paste (2 minutes)</b></summary><ol class="small">
+      <li>Create the flow and set up the trigger by hand (Guided Build chapter “Create the flow”). Save.</li>
+      ${r.id === 'suspense' ? '<li>Click <b>Copy Try box</b>. In the designer, click the <b>+</b> under the trigger → <b>Paste an action</b>. If the browser asks to read the clipboard, choose <b>Allow</b>.</li>' : ''}
+      <li>Click <b>Copy Catch box</b>. Click the <b>+</b> <b>below</b> your Try box (outside it) → <b>Paste an action</b>.</li>
+      <li>Catch → <b>Settings</b> → <b>Run after</b>: check Try is set to <b>has failed</b> and <b>has timed out</b> only.</li>
+      <li>Open each SharePoint and Outlook card. If it shows a red ! or “Invalid connection”, pick your connection (or sign in).</li>
+      <li><b>Save</b> → <b>Flow checker</b> → <b>Test</b>. Compare with the Preview above.</li>
+      <li>No “Paste an action” option? You may be on the classic designer, or your browser blocked the clipboard. Turn on the new designer (top-right toggle), or build it with the Guided Build. Nothing is lost.</li>
+    </ol><p class="small muted">Tell me how it went at work: if the paste works, I can add a Try box to the other recipes.</p></details>`;
 }
 
 function inputHTML(def, val, attrs) {
@@ -986,10 +1014,11 @@ function pageDocs() {
 
 /* ================= events ================= */
 document.addEventListener('click', async e => {
-  const t = e.target.closest('[data-copy],[data-view],[data-act],[data-recipe],[data-newtab],[data-ai],[data-wz],[data-wznav],[data-rmsrc],[data-gnav],[data-goto],[data-node],[data-tab],[data-err],[data-sb-add],[data-sb-rm],[data-recipe-link]');
+  const t = e.target.closest('[data-copy],[data-clip],[data-view],[data-act],[data-recipe],[data-newtab],[data-ai],[data-wz],[data-wznav],[data-rmsrc],[data-gnav],[data-goto],[data-node],[data-tab],[data-err],[data-sb-add],[data-sb-rm],[data-recipe-link]');
   if (!t) return;
   const d = t.dataset;
   if (d.copy !== undefined) return copy(d.copy);
+  if (d.clip) { const b = CLIP.find(x => x.id === d.clip); if (b) copy(b.json).then(() => setTimeout(() => toast('Now in Power Automate: + → Paste an action'), 1900)); return; }
   if (d.recipeLink) { S.recipeId = d.recipeLink; S.view = 'preview'; S.wzStep = 0; save(); return; }
   if (d.view) { S.view = d.view; save(); return route(); }
   if (d.recipe) { S.recipeId = d.recipe; S.view = 'preview'; S.wzStep = 0; S.gstep = 0; S.sel = null; save(); return route(); }
