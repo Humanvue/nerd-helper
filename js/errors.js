@@ -8,7 +8,7 @@ export const ERRORS = [
   { id: 'nulldate', title: 'formatDateTime got a blank (Null) date',
     p: [/formatDateTime'? expects its first parameter.*null/i],
     cause: 'A row reached a date expression with an empty date cell. Usually a blank or TBD line in the Excel table, or the Start/End column has a different header than the flow uses (then every row is blank).',
-    fix: ['Check the header first: open the failed run → List training events → Show raw outputs. Find the date key (crop out names). If it is not exactly the name in the expression (e.g. “End Date” vs “End”), fix the expression to match.', 'Headers match? Then some rows are blank. Make the filter skip them: Upcoming events → Edit in advanced mode → paste the new condition from the site (Guided Build, “Upcoming events” step). It skips rows with a blank Start or End.', 'Or fill in / delete the blank rows in the table.'],
+    fix: ['Check the header first: open the failed run → List training events → Show raw outputs. Find the date key (crop out names). If it is not exactly the name in the expression (e.g. “End Date” vs “End”), fix the expression to match.', 'Headers match? Then some rows are blank: fill them in or delete the blank lines from the table.', 'Training Calendar Sync: the current recipe (Dec 2026) never formats dates. Rows with blank or wrong dates are skipped and marked “Not synced” in the workbook. Rebuild from the site to get it.'],
     docs: ['expr', 'errors'] },
   { id: 'nullprop', title: 'A column is missing or was renamed in a source file',
     p: [/expects its (first |second )?parameters?.*(string|array).*null/i, /property '.*' (doesn't|does not) exist/i, /cannot be evaluated because property/i],

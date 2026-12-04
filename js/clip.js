@@ -86,7 +86,7 @@ function suspenseTry(c, inputs) {
 const OPS = {
   'Get items': ['shared_sharepointonline', 'GetItems'], 'Create item': ['shared_sharepointonline', 'PostItem'],
   'Update item': ['shared_sharepointonline', 'PatchItem'], 'Delete item': ['shared_sharepointonline', 'DeleteItem'],
-  'List rows present in a table': ['shared_excelonlinebusiness', 'GetItems'],
+  'List rows present in a table': ['shared_excelonlinebusiness', 'GetItems'], 'Update a row': ['shared_excelonlinebusiness', 'PatchItem'],
   'Send an email (V2)': ['shared_office365', 'SendEmailV2'], 'Create event (V4)': ['shared_office365', 'V4CalendarPostItem'],
   'Update event (V4)': ['shared_office365', 'V4CalendarPatchItem'], 'Delete event (V2)': ['shared_office365', 'CalendarDeleteItem_V2'],
   'List group members': ['shared_office365groups', 'ListGroupMembers'], 'Add member to group': ['shared_office365groups', 'AddMemberToGroup'],
@@ -137,6 +137,10 @@ function genericTry(r, R) {
         if (has('ord')) p.$orderby = raw(F(n, 'ord'));
         notes.add(`${n.title}: if Location, Library, File or Table shows an error, pick each one again from its dropdown.`);
         return { ...conn(T, p), runtimeConfiguration: { paginationPolicy: { minimumItemCount: 5000 } } }; }
+      case 'Update a row': {   // Excel: key column + key value, then one item/<column> per field. Blank values are skipped by Excel.
+        const p = { source: val(F(n, 'loc')), drive: val(F(n, 'lib')), file: val(F(n, 'file')), table: val(F(n, 'table')), idColumn: raw(F(n, 'keycol')), id: val(F(n, 'key')) };
+        (n.fields || []).filter(f => /^c\d+$/.test(f.id)).forEach(f => { p['item/' + R(f.label)] = val(f); });
+        return conn(T, p); }
       case 'Create item': case 'Update item': {
         const p = { dataset: val(F(n, 'site')), table: val(F(n, 'list')) };
         if (T === 'Update item') p.id = val(F(n, 'id'));

@@ -409,7 +409,8 @@ function renderGuided(r, head) {
 // Guided Build buttons for cards the package leaves as placeholders (Excel "List rows").
 function swapButtons(r) {
   if (!PKG || !PKG.swaps || !PKG.swaps.length) return '';
-  return PKG.swaps.map(t => { const n = allNodes(r.nodes).find(x => x.title === t); const i = n ? r.steps.findIndex(st => st.sel === n.id) : -1;
+  return PKG.swaps.map(t => { const n = allNodes(r.nodes).find(x => x.title === t); let i = n ? r.steps.findIndex(st => st.sel === n.id) : -1;
+    if (i < 0) i = r.steps.findIndex(st => (st.do || []).join(' ').includes(`[[v:${t}]]`));
     return i >= 0 ? `<button class="btn sm" data-act="guidedat" data-step="${i}">Show me how: add “${esc(t)}” (Guided Build step ${i + 1})</button>` : ''; }).join(' ');
 }
 // "A: fix" + "B: fix" → "A, B: fix" (same fix listed once)
@@ -607,8 +608,12 @@ const KINDS = {
   tasking: { label: 'Tasking tracker', fields: [['TaskingNo', /^(taskingno|taskno|tasking#|task#|tasknumber|taskingnumber|tasker|tasker#|no|#)$/], ['TaskName', /task|tasking|subject|description|action|title|requirement/],
     ['Suspense', /suspense|due|deadline/], ['AssignedTo', /poc|assigned|owner|responsible|opr|email/], ['Status', /status/], ['Section', /section|platoon|office|staff/], ['DocLink', /link|url|document|reference|^ref$/]],
     need: m => m.Suspense && m.TaskName },
-  training: { label: 'Training schedule', fields: [['colId', /^(eventid|id|uid|eventno|event#)$/], ['colTitle', /^(event|eventname|training|trainingevent|activity|title|subject)$/], ['colStart', /start|begin|^date$|^from$/], ['colEnd', /end|finish|stop|^to$/],
-    ['colLoc', /location|where|range|site|place|^loc$/], ['colOIC', /oic|poc|ncoic|lead|instructor/], ['colUniform', /uniform|attire|dress/], ['colStatus', /status/], ['colAud', /audience|^who$|participants|^unit$|section/], ['colAtt', /attendees|invite/]],
+  training: { label: 'Training schedule', fields: [['colId', /^(eventid|id|uid|eventno|event#)$/], ['colTitle', /^(event|eventname|training|trainingevent|activity|title|subject)$/],
+    ['colStart', [/^start.*(datetime|iso)/, /start|begin|^date$|^from$/]], ['colEnd', [/^end.*(datetime|iso)/, /end|finish|stop|^to$/]],
+    ['colSyncId', /outlookeventid|meetingid/], ['colSyncStatus', /syncstatus/], ['colSyncFp', /fingerprint/], ['colInclude', /syncinclude|includeinsync|oncalendar/],
+    ['colLoc', /location|where|range|site|place|^loc$/], ['colOIC', /oic|poc|ncoic|lead|instructor|facilitator/], ['colContact', /contact|phone/], ['colDesc', /description|details|notes/],
+    ['colLinks', /links?$|url/], ['colRef', /orderref|reference|opord|fragord/], ['colUniform', /uniform|attire|dress/], ['colStatus', /status/],
+    ['colAtt', /attendees|invite/], ['colAud', /audience|^who$|participants|^unit$|section/]],
     need: m => m.colStart && m.colTitle },
   mtoe: { label: 'MTOE / TDA', fields: [['para', /^(para|paragraph)$/], ['line', /^(line|ln|lin|lineno)$/], ['title', /dutytitle|positiontitle|^title$|^position$/], ['grade', /^(grade|gr|grd)$/], ['auth', /^(auth|authorized|req|required)$/]],
     need: m => (m.para || m.line) && m.title },
@@ -617,7 +622,8 @@ const KINDS = {
 };
 function mapHeaders(headers, kind) {
   const used = new Set(), m = {};
-  KINDS[kind].fields.forEach(([f, re]) => { const i = headers.findIndex((h, k) => !used.has(k) && !/ssn|social/.test(nh(h)) && re.test(nh(h))); if (i >= 0) { used.add(i); m[f] = headers[i]; } });
+  // A field may list several patterns, best first (e.g. Start_DateTime_ISO before Start_Date).
+  KINDS[kind].fields.forEach(([f, re]) => { for (const r of [].concat(re)) { const i = headers.findIndex((h, k) => !used.has(k) && !/ssn|social/.test(nh(h)) && r.test(nh(h))); if (i >= 0) { used.add(i); m[f] = headers[i]; break; } } });
   return m;
 }
 function classify(t) {

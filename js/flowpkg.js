@@ -47,22 +47,28 @@ const asExpr = v => `@{'${String(v).replace(/'/g, "''")}'}`;
 // on save (tested in the DoD tenant, Dec 2026). So the package leaves the Excel card
 // out and puts a same-named Compose in its place; expressions that read it still
 // save. After import: delete it, add the real Excel card, give it the same name.
+const XL_CARD = { GetItems: 'List rows present in a table', PatchItem: 'Update a row' };
 function excelSwap(name, a) {
-  const p = a.inputs.parameters || {};
+  const p = a.inputs.parameters || {}, op = a.inputs.host.operationId;
   const v = k => String(p[k] ?? '').replace(/^@\{'(.*)'\}$/, '$1');
   const title = name.replace(/_/g, ' ');
   const inputs = {
-    REPLACE_THIS_CARD: `Delete this card. In its place add Excel Online (Business) → List rows present in a table, rename it exactly “${title}”.`,
+    REPLACE_THIS_CARD: `Delete this card. In its place add Excel Online (Business) → ${XL_CARD[op]}, rename it exactly “${title}”.`,
     Location: v('source'), Document_Library: v('drive'), File: v('file'), Table: v('table'),
-    Show_all: 'DateTime Format = ISO 8601' + (p.$orderby ? ` · Order By = ${p.$orderby}` : ''),
-    Settings: 'Pagination On, Threshold 5000',
   };
+  if (op === 'PatchItem') {
+    inputs.Key_Column = v('idColumn'); inputs.Key_Value = `(fx) ${String(p.id || '').replace(/^@/, '')}`;
+    Object.keys(p).filter(k => k.startsWith('item/')).forEach(k => { inputs[k.slice(5)] = `(fx) ${String(p[k]).replace(/^@/, '')}`; });
+  } else {
+    inputs.Show_all = 'DateTime Format = ISO 8601' + (p.$orderby ? ` · Order By = ${p.$orderby}` : '');
+    inputs.Settings = 'Pagination On, Threshold 5000';
+  }
   return { type: 'Compose', inputs, runAfter: a.runAfter, description: 'Placeholder from the nerd helper: replace with the Excel card (see the inputs).' };
 }
 function placeholderPickers(actions, fixes = [], swaps = [], rootActs = actions) {
   for (const [name, a] of Object.entries(actions || {})) {
     const h0 = a.inputs && a.inputs.host;
-    if (h0 && h0.connectionName === 'shared_excelonlinebusiness' && h0.operationId === 'GetItems'
+    if (h0 && h0.connectionName === 'shared_excelonlinebusiness' && XL_CARD[h0.operationId]
       && !['source', 'drive', 'file', 'table'].some(k => /^@(?!\{')/.test(String((a.inputs.parameters || {})[k] ?? '')))) {
       actions[name] = excelSwap(name, a); swaps.push(name.replace(/_/g, ' '));
       // Deleting the placeholder clears every field that points at it (new designer, seen Dec 2026).
@@ -71,7 +77,9 @@ function placeholderPickers(actions, fixes = [], swaps = [], rootActs = actions)
         if (k !== name && ref.test(JSON.stringify(x.inputs || {}) + JSON.stringify(x.foreach || ''))) users.push([k.replace(/_/g, ' '), JSON.stringify(x.inputs || {}).match(/"(from|foreach)":"(@[^"]+)"/)]);
         scan(x.actions); if (x.else) scan(x.else.actions); } })(rootActs);
       users.forEach(([u, m]) => fixes.push(`${u}: deleting the placeholder clears its From. Re-enter it as an expression (fx): ${m ? m[2].replace(/^@/, '') : `outputs('${name}')?['body/value']`}`));
-      fixes.push(`${name.replace(/_/g, ' ')}: it imports as a placeholder card. Delete it, then + → Excel Online (Business) → List rows present in a table in the same spot, rename it exactly “${name.replace(/_/g, ' ')}”, and pick Location → Document Library → File → Table (the placeholder card lists your values). Show all → DateTime Format ISO 8601; Settings → Pagination On, 5000.`);
+      fixes.push(h0.operationId === 'PatchItem'
+        ? `${name.replace(/_/g, ' ')}: it imports as a placeholder card. Delete it, then + → Excel Online (Business) → Update a row in the same spot, rename it exactly “${name.replace(/_/g, ' ')}”, pick Location → Document Library → File → Table, then Key Column, Key Value and each column exactly as the placeholder card lists them (values marked (fx) go in as expressions).`
+        : `${name.replace(/_/g, ' ')}: it imports as a placeholder card. Delete it, then + → Excel Online (Business) → List rows present in a table in the same spot, rename it exactly “${name.replace(/_/g, ' ')}”, and pick Location → Document Library → File → Table (the placeholder card lists your values). Show all → DateTime Format ISO 8601; Settings → Pagination On, 5000.`);
       continue;
     }
     const h = a.inputs && a.inputs.host, rule = h && PICKERS[h.operationId];
