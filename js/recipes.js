@@ -57,7 +57,8 @@ function mergeRecipe(cfg) {
       fields: [
         { id: 'site', label: 'Site Address', req: true, kind: 'user', v: '{{site}}' },
         { id: 'list', label: 'List Name', req: true, kind: 'user', v: '{{srcList}}' },
-      ], gotcha: 'Get items returns only 100 rows unless you set Top Count. Fine here: you will have a handful of sources.' },
+        { id: 'top', label: 'Top Count', kind: 'auto', v: '5000', why: 'Default is only 100 items. Also clears the Flow checker warning.' },
+      ], gotcha: 'Get items returns only 100 rows unless you set Top Count, so it is set to 5000.' },
     { id: 'loop', title: 'For each source', rename: true, type: 'loop', ic: 'ctl', g: '↻', conn: 'Control', badge: '3', doc: 'applyEach', search: 'For each',
       fields: [{ id: 'from', label: 'Select an output from previous steps', req: true, kind: 'auto', v: "outputs('Get_Roster_Sources')?['body/value']", token: 'value', why: 'Loop once per row (= once per Excel file).' }],
       children: [
@@ -165,8 +166,8 @@ function mergeRecipe(cfg) {
     text: 'Now add the first [[t:action]]: read the list of files.',
     do: ['Click the **+** under Recurrence → **Add an action**', 'Search [[v:Get items]]', 'Pick **Get items** under **SharePoint**'] });
   add({ ch: 2, screen: 'designer', show: ['trg', 'get'], sel: 'get', panel: 'params', target: '[data-field="get.site"]', title: 'Point it at your sources list',
-    do: ['Site Address: [[v:{{site}}]] (pick it, or “Enter custom value”)', 'List Name: [[v:{{srcList}}]]'],
-    check: 'Both fields filled, no red warnings.' });
+    do: ['Site Address: [[v:{{site}}]] (pick it, or “Enter custom value”)', 'List Name: [[v:{{srcList}}]]', 'Show all → Top Count: [[v:5000]]'],
+    check: 'Fields filled, no red warnings.' });
   add({ ch: 2, screen: 'designer', show: ['trg', 'get'], sel: 'get', panel: 'params', target: '[data-node="get"]', title: 'Rename the card',
     text: 'Names matter: expressions refer to cards by name, with spaces turned into underscores.',
     do: ['Click the card title “Get items”', 'Rename to [[v:Get Roster Sources]]'],
@@ -275,6 +276,7 @@ function groupSyncRecipe() {
       fields: [
         { id: 'site', label: 'Site Address', req: true, kind: 'user', v: '{{site}}' },
         { id: 'list', label: 'List Name', req: true, kind: 'user', v: '{{mapList}}' },
+        { id: 'top', label: 'Top Count', kind: 'auto', v: '5000', why: 'Default is only 100 items. Also clears the Flow checker warning.' },
       ] },
     { id: 'ros', title: 'Get Active Roster', rename: true, ic: 'sp', g: 'S', conn: 'SharePoint', badge: '3', doc: 'getItems', search: 'Get items',
       fields: [
@@ -413,7 +415,7 @@ function groupSyncRecipe() {
 
   // Chapter 2
   add({ ch: 2, screen: 'designer', show: upTo('map'), sel: 'map', panel: 'params', target: '[data-field="map.list"]', title: 'Read the group settings',
-    do: ['+ → **Get items** (SharePoint) → rename [[v:Get Group Map]]', 'Site: [[v:{{site}}]] · List: [[v:{{mapList}}]]'] });
+    do: ['+ → **Get items** (SharePoint) → rename [[v:Get Group Map]]', 'Site: [[v:{{site}}]] · List: [[v:{{mapList}}]] · Top Count [[v:5000]]'] });
   add({ ch: 2, screen: 'designer', show: upTo('ros'), sel: 'ros', panel: 'params', target: '[data-field="ros.filter"]', title: 'Read the active roster',
     do: ['+ → **Get items** → rename [[v:Get Active Roster]]', 'Site: [[v:{{site}}]] · List: [[v:{{rosterList}}]]', `Show all → Filter Query: [[v:${rosterFilter}]]`, 'Top Count: [[v:5000]]'],
     why: 'People who dropped off every roster for {{staleDays}}+ days are treated as gone.', doc: 'getItems' });
@@ -547,7 +549,7 @@ function calSyncRecipe() {
     { id: 'log', title: 'Get sync log', rename: true, ic: 'sp', g: 'S', conn: 'SharePoint', badge: '3', doc: 'getItems', search: 'Get items',
       fields: [SITE, LOG, { id: 'top', label: 'Top Count', kind: 'auto', v: '5000', why: 'Default is only 100 items.' }] },
     { id: 'aud', title: 'Get audience map', rename: true, ic: 'sp', g: 'S', conn: 'SharePoint', badge: '3b', doc: 'getItems', search: 'Get items',
-      fields: [SITE, { id: 'list', label: 'List Name', req: true, kind: 'user', v: '{{audList}}' }] },
+      fields: [SITE, { id: 'list', label: 'List Name', req: true, kind: 'user', v: '{{audList}}' }, { id: 'top', label: 'Top Count', kind: 'auto', v: '5000', why: 'Default is only 100 items. Also clears the Flow checker warning.' }] },
     { id: 'up', title: 'Upcoming events', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', badge: '4', doc: 'dataOps', search: 'Filter array',
       fields: [
         { id: 'from', label: 'From', req: true, kind: 'auto', v: "outputs('List_training_events')?['body/value']", expr: true },
@@ -705,7 +707,7 @@ function calSyncRecipe() {
   add({ ch: 2, screen: 'designer', show: upTo('log'), sel: 'log', panel: 'params', target: '[data-field="log.list"]', title: 'Read the memory',
     do: ['+ → **Get items** (SharePoint) → rename [[v:Get sync log]]', 'Site [[v:{{site}}]] · List [[v:{{logList}}]] · Top Count [[v:5000]]'] });
   add({ ch: 2, screen: 'designer', show: upTo('aud'), sel: 'aud', panel: 'params', target: '[data-node="aud"]', title: 'Read the audience map',
-    do: ['+ → **Get items** → rename [[v:Get audience map]]', 'Site [[v:{{site}}]] · List [[v:{{audList}}]]'] });
+    do: ['+ → **Get items** → rename [[v:Get audience map]]', 'Site [[v:{{site}}]] · List [[v:{{audList}}]] · Top Count [[v:5000]]'] });
   add({ ch: 2, screen: 'designer', show: upTo('up'), sel: 'up', panel: 'params', target: '[data-field="up.cond"]', title: 'Only future events',
     do: ['+ → **Filter array** → rename [[v:Upcoming events]]', "From: [[v:outputs('List_training_events')?['body/value']]]", `Edit in advanced mode: [[v:${upcoming}]]`],
     why: 'Past events stay as they are. Nobody gets an invite to last quarter’s range day.' });
