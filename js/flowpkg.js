@@ -26,6 +26,7 @@ function recurrence(trg, R) {
   const schedule = {};
   if (F('hours')) schedule.hours = list(F('hours'));
   if (F('wd')) schedule.weekDays = list(F('wd'));
+  if (F('mins')) schedule.minutes = list(F('mins')).map(Number);
   if (Object.keys(schedule).length) rec.schedule = schedule;
   return { Recurrence: { recurrence: rec, type: 'Recurrence' } };
 }
@@ -65,11 +66,15 @@ function excelSwap(name, a) {
   }
   return { type: 'Compose', inputs, runAfter: a.runAfter, description: 'Placeholder from the nerd helper: replace with the Excel card (see the inputs).' };
 }
-function placeholderPickers(actions, fixes = [], swaps = [], rootActs = actions) {
+// real = IDs read from the user's own export ("Upgrade my export"): { excel: {source, drive, file, table}, calendar, notebookKey, sectionId }.
+// Real IDs import and save fine (they are what the designer itself stores), so those cards need no placeholder.
+const realKey = (rule, k) => (rule.what === 'Calendar id' ? 'calendar' : /^(notebookKey|sectionId)$/.test(k) ? k : null);
+function placeholderPickers(actions, fixes = [], swaps = [], rootActs = actions, real = {}) {
   for (const [name, a] of Object.entries(actions || {})) {
     const h0 = a.inputs && a.inputs.host;
     if (h0 && h0.connectionName === 'shared_excelonlinebusiness' && XL_CARD[h0.operationId]
       && !['source', 'drive', 'file', 'table'].some(k => /^@(?!\{')/.test(String((a.inputs.parameters || {})[k] ?? '')))) {
+      if (real.excel) { Object.assign(a.inputs.parameters, real.excel); continue; }   // fixed workbook card: use the user's real IDs
       actions[name] = excelSwap(name, a); swaps.push(name.replace(/_/g, ' '));
       // Deleting the placeholder clears every field that points at it (new designer, seen Dec 2026).
       const ref = new RegExp(`\\('${name}'\\)`); const users = [];
@@ -88,13 +93,14 @@ function placeholderPickers(actions, fixes = [], swaps = [], rootActs = actions)
       rule.keys.forEach(k => {
         const cur = p[k];
         if (typeof cur === 'string' && cur.startsWith('@')) return;              // already an expression
+        const rk = realKey(rule, k); if (rk && real[rk]) { p[k] = real[rk]; return; }   // the user's own ID: nothing to re-pick
         const fill = cur ?? (typeof rule.fill === 'object' ? rule.fill[k] : rule.fill);
         if (fill !== undefined) { p[k] = asExpr(fill); changed = true; }
       });
       if (changed) fixes.push(`${name.replace(/_/g, ' ')}: pick ${rule.what} again from the dropdowns (they import as placeholders so the import can save).`);
     }
-    placeholderPickers(a.actions, fixes, swaps, rootActs);
-    if (a.else) placeholderPickers(a.else.actions, fixes, swaps, rootActs);
+    placeholderPickers(a.actions, fixes, swaps, rootActs, real);
+    if (a.else) placeholderPickers(a.else.actions, fixes, swaps, rootActs, real);
   }
   return fixes;
 }
@@ -110,7 +116,7 @@ function connectorsIn(obj, out = new Set()) {
 }
 
 // Returns { files: {path: text}, missing[], notes[], connectors[] } or null if the recipe can't be packaged.
-export function flowPackage(r, inputs, now = new Date()) {
+export function flowPackage(r, inputs, now = new Date(), opts = {}) {
   const trg = r.nodes[0];
   if (!trg || trg.search !== 'Recurrence') return null;
   const s = buildScopes(r, inputs);
@@ -118,7 +124,7 @@ export function flowPackage(r, inputs, now = new Date()) {
   const missing = [...new Set([...s.missing, ...s.catchMissing])];
 
   const actions = JSON.parse(JSON.stringify({ Try: { ...s.tryOp, runAfter: {} }, Catch: s.catchScope }));
-  const swaps = []; const pickFixes = placeholderPickers(actions, [], swaps);
+  const swaps = []; const pickFixes = placeholderPickers(actions, [], swaps, actions, opts.real || {});
   const conns = [...connectorsIn(actions)];
   const flowId = uuid();
   const apiRes = {}, connRes = {}, refs = {};
@@ -175,8 +181,10 @@ export function flowPackage(r, inputs, now = new Date()) {
   };
   // Package notes: the placeholder fixes replace the paste-time picker notes for the same cards.
   const covered = new Set(pickFixes.map(n => n.split(':')[0]));
-  const notes = [...pickFixes, ...s.notes.filter(n => !/pick|dropdown/i.test(n) || ![...covered].some(c => n.includes(c)))];
-  return { files, missing, notes, swaps, connectors: conns.map(c => CONNECTORS[c] || c), name };
+  const real = opts.real || {};
+  const realDone = n => (real.calendar && /Calendar id/.test(n)) || (real.excel && /Location, Library, File or Table/.test(n)) || (real.notebookKey && /Notebook/.test(n));
+  const notes = [...pickFixes, ...s.notes.filter(n => !realDone(n) && (!/pick|dropdown/i.test(n) || ![...covered].some(c => n.includes(c))))];
+  return { files, missing, notes, swaps, connectors: conns.map(c => CONNECTORS[c] || c), name, upgraded: !!(real.excel || real.calendar || real.notebookKey) };
 }
 
 /* ---------- tiny zip writer (stored, no compression) ---------- */

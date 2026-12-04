@@ -12,7 +12,11 @@ links to Microsoft Learn.
 - **Docs Library** ("Find docs for this file": scans a flow export .zip, Peek-code JSON, SOP or error log offline, links the matching Learn pages and flags premium connectors).
 - **Office Toolkit** ("What can I automate with this file?": drop in a roster, tracker, training workbook or MTOE; it reads only headers and fills the matching recipe), **OneNote** (match your existing page: attach an exported page or paste its table, and the Training Plan Page flow copies its columns), **Line & Block** (SharePoint view JSON, a printable chart from a CSV/Excel/Word export, and an MTOE/TDA importer that builds the Positions rows; all kept in the browser tab), **Docs Library**.
 
-**Training Calendar Sync** (v2, Dec 2026): the master training workbook is the only source *and* the log. Three flow-owned columns (Outlook meeting ID, sync status, fingerprint) replace the old SharePoint sync-log and audience-map lists. Each row gets one Decision (create / update / cancel / invalid / none); a row set to No cancels its meeting, deleting a row cancels nothing. Meetings can go on a shared mailbox calendar (e.g. a staff section mailbox) shared with you as Can edit. Attendees are typed as emails in the row.
+**Training Calendar Sync** (v2, Dec 2026): the master training workbook is the only source *and* the log. Three flow-owned columns (Outlook meeting ID, sync status, fingerprint) replace the old SharePoint sync-log and audience-map lists. Each row gets one Decision (create / update / cancel / invalid / none); a row set to No cancels its meeting, deleting a row cancels nothing. Meetings can go on a shared mailbox calendar (e.g. a staff section mailbox) shared with you as Can edit. Attendees are typed as emails in the row. Optional Reminder_Minutes and Show_As columns set each meeting's reminder and free/busy (suspenses: Free, 1 day).
+
+**Training Week Ahead Digest**: every Monday, one email with the next 7 days from the same workbook plus any row the sync could not put on the calendar.
+
+**Review & export extras**: *Upgrade my export* reads the Excel, calendar and OneNote IDs out of a flow you already exported (in the browser) so the package needs no re-picking; *Workbook template* downloads a blank master training workbook with the drop-downs, pop-up checks and colour rules; *One-page SOP* opens a print-ready SOP for the flow.
 
 **Failure alerts** in every recipe: the flow is built inside a **Try** scope; a **Catch** scope (Run after: has failed / has timed out) uses `result('Try')` to email you the failed step, the error and a link to the run, then **Terminate** marks the run Failed. Microsoft's documented pattern, standard connectors only.
 
@@ -61,7 +65,7 @@ the network, that's a local policy. Don't try to work around it.
 |---|---|
 | `index.html`, `css/app.css` | Shell and styles |
 | `js/app.js` | Pages, router, state (saved in your browser's localStorage) |
-| `js/recipes.js` | Recipes: Roster Merge, Tasking Tracker, Suspense Reminders, Outlook Group Sync, Training Calendar Sync, Monthly Personnel Page, Monthly Training Plan Page, Living Line & Block |
+| `js/recipes.js` | Recipes: Roster Merge, Tasking Tracker, Suspense Reminders, Outlook Group Sync, Training Calendar Sync, Training Week Ahead Digest, Monthly Personnel Page, Monthly Training Plan Page, Living Line & Block |
 | `js/catalog.js` | Connector/action catalog, DoD availability, Microsoft Learn links |
 | `js/designer.js` | Fake Power Automate designer, callouts, dependency arrows |
 | `js/builder.js` | Sentence builder and plain-English matcher |
@@ -69,6 +73,8 @@ the network, that's a local policy. Don't try to work around it.
 | `js/clip.js` | Copy actions (experimental): pasteable Scope JSON for the new designer |
 | `js/prefill.js` | Pre-fill: SharePoint links, document names, headers and key columns found in attachments |
 | `js/flowpkg.js` | Flow package (experimental): Import Package (Legacy) .zip, built and zipped in the browser |
+| `js/wbtemplate.js` | Blank master training workbook (.xlsx) built in the browser |
+| `js/sop.js` | One-page SOP generator |
 | `js/attach.js` | In-browser text extraction for attachments (zip/Office XML, text PDFs) |
 | `wrangler.jsonc`, `worker/index.js`, `.assetsignore` | Workers config and entry (serves the site and `/api/ai`) |
 | `functions/api/ai.js` | Workers AI endpoint for Error Help Mode B and plain-English parsing |

@@ -3,9 +3,11 @@ import { DOCS, PORTAL, CATALOG, AVAIL, GLOSSARY } from './catalog.js';
 import { RECIPES, getRecipe, LB_VIEW_JSON } from './recipes.js';
 import { ERRORS, matchErrors } from './errors.js';
 import { esc, fmt, resolve, renderDesigner, renderLegend, drawDeps, docLink, allNodes } from './designer.js';
-import { kindOf, extractText, loadImage, extractTables, tablesFromHtml, extractRows, parseDelimited, readFlowZip } from './attach.js';
+import { kindOf, extractText, loadImage, extractTables, tablesFromHtml, extractRows, parseDelimited, readFlowZip, readFlowIds } from './attach.js';
 import { clipBlocks } from './clip.js';
 import { flowPackage, zip } from './flowpkg.js';
+import { templateBlob, DEFAULT_CATS } from './wbtemplate.js';
+import { sopSpec, sopHTML } from './sop.js';
 import { scanAttachments, suggest, autoFill, foundAnything } from './prefill.js';
 import { emptySentence, renderSentence, matchPlain, sentenceMissing, sentenceToRecipe } from './builder.js';
 
@@ -250,6 +252,30 @@ function refreshPreview(r) {
 
 /* ---------- Copy actions (experimental) ---------- */
 let CLIP = [], PKG = null;
+// "Upgrade my export": IDs read from the user's own exported flow. Kept in this tab only (never saved).
+let UPG = null;
+const pkgOpts = () => (UPG && UPG.pick && UPG.rid === S.recipeId ? { real: UPG.pick } : {});
+const upgPick = () => { if (!UPG) return; const x = UPG.excel[UPG.xi], c = UPG.calendars[UPG.ci], o = UPG.onenote[0];
+  UPG.pick = { ...(x ? { excel: { source: x.source, drive: x.drive, file: x.file, table: x.table } } : {}), ...(c ? { calendar: c.id } : {}), ...(o ? { notebookKey: o.notebookKey, sectionId: o.sectionId } : {}) }; };
+const short = v => { const t = String(v); return t.length > 22 ? `${t.slice(0, 10)}…${t.slice(-8)}` : t; };
+function tplHTML() {
+  return `<div class="small" style="margin:6px 0"><b>No workbook yet?</b> Download a blank one with the table, columns, drop-downs, pop-up checks, red/amber/grey/green colour rules and date formulas already in place (two made-up example rows).
+    <div class="fld" style="margin:4px 0"><label>Outlook_Category choices (comma-separated)</label><input id="tplcats" value="${esc(DEFAULT_CATS.join(', '))}"></div>
+    <button class="btn sm" data-act="wbtpl">⬇ Workbook template (.xlsx)</button></div>`;
+}
+function upgHTML() {
+  const pick = (id, list, cur, lab) => list.length > 1 ? `<select id="${id}">${list.map((x, i) => `<option value="${i}" ${i === cur ? 'selected' : ''}>${esc(lab(x))}</option>`).join('')}</select>` : esc(list[0] ? lab(list[0]) : '');
+  return `<details class="clip-how" ${UPG ? 'open' : ''} id="upg"><summary><b>🔁 Upgrade my export</b> <span class="small muted">(keep your real workbook and calendar, nothing to re-pick)</span></summary>
+    <p class="small">Already have this flow, or an older version of it? In Power Automate: your flow → <b>… → Export → Package (.zip)</b>, then drop that .zip here. The download above then reuses the Excel file and calendar your flow already points at, so those cards import ready to go. Read in this tab only; nothing is uploaded or saved.</p>
+    <label class="btn sm"><input type="file" id="upgfile" accept=".zip" hidden>📎 Choose exported .zip</label>
+    ${UPG && UPG.rid !== S.recipeId && !UPG.err ? `<div class="small muted">Your export was read for another recipe. Choose it again to use it here.</div>` : ''}
+    ${UPG && UPG.err ? `<div class="note bad">${esc(UPG.err)} <button class="btn sm" data-act="upgclear">✕ Clear</button></div>` : ''}
+    ${UPG && !UPG.err && UPG.rid === S.recipeId ? `<div class="note info small">✅ Read <b>${esc(UPG.name || 'your flow')}</b>:<ul class="clip-notes">
+      <li>Excel workbook: ${UPG.excel.length ? `${pick('upgxl', UPG.excel, UPG.xi, x => `table ${short(x.table)} in file ${short(x.file)} (from “${x.card}”)`)}` : 'none found (Excel cards stay placeholders)'}</li>
+      <li>Calendar: ${UPG.calendars.length ? `<select id="upgcal">${UPG.calendars.map((x, i) => `<option value="${i}" ${i === UPG.ci ? 'selected' : ''}>${esc(`${short(x.id)} (from “${x.card}”)`)}</option>`).join('')}<option value="-1" ${UPG.ci < 0 ? 'selected' : ''}>A different calendar: I’ll pick it after import</option></select>` : 'none found (pick it after import)'}</li>
+      ${UPG.onenote.length ? `<li>OneNote section: from “${esc(UPG.onenote[0].card)}”</li>` : ''}</ul>
+      Download the package again. <b>Import setup → Create as new</b>, test it, then turn the old flow off. <button class="btn sm" data-act="upgclear">✕ Forget it</button></div>` : ''}</details>`;
+}
 function pkgHTML(r, openImp) {
   if (!PKG) return '';
   const trg = r.nodes[0], hasHours = (trg.fields || []).some(f => f.id === 'hours'), hasTz = (trg.fields || []).some(f => f.id === 'tz');
@@ -272,7 +298,7 @@ function pkgHTML(r, openImp) {
 function renderClip(r, inp) {
   const host = $('#clipcard'); if (!host) return;
   CLIP = clipBlocks(r, inp);
-  PKG = flowPackage(r, inp);
+  PKG = flowPackage(r, inp, undefined, pkgOpts());
   const open = host.querySelector('details.clip-how:not(.clip-imp)')?.open, openImp = host.querySelector('details.clip-imp')?.open;
   const blocks = CLIP.map(b => `<div class="clip-b"><div><b>${esc(b.title)}</b><div class="small muted">${esc(b.what)}</div>
       ${b.missing.length ? `<div class="small" style="color:#d92d2d">🔴 Fill in first: ${esc(b.missing.join(', '))}</div>` : ''}
@@ -330,18 +356,20 @@ function renderWizardForm(r, step) {
   if (r.srcFields) prep += `<p class="small">Rows for your <b>${esc(inp[r.rows.listInput])}</b> list (paste in grid view):</p>
       <button class="btn sm" data-act="copyrows">📋 Copy rows for grid view</button>`;
   if (r.lists2) prep += `<p class="small" style="margin-top:8px">${esc(r.lists2.label)} <b>${esc(inp[r.lists2.listInput])}</b></p><div class="small mono" style="background:#f6f8f6;padding:6px;border-radius:6px">${esc(r.lists2.cols.join(', '))}</div>`;
+  if (r.id === 'calsync' || r.id === 'calweek') prep += tplHTML();
   h += `<h4 class="rx-h">1 · Prep (import can’t do this part)</h4>${prep}
     <p class="small">Do Guided Build chapter 1, <b>${esc(r.chapters[0])}</b>: it sets up the lists/workbook the flow reads and writes.
     <button class="btn sm" data-act="guidedat" data-step="0">Open chapter 1 →</button></p>`;
   // 2. Import the flow (recommended) — built-in recipes only
-  PKG = RECIPES.includes(r) ? flowPackage(r, inp) : null;
+  PKG = RECIPES.includes(r) ? flowPackage(r, inp, undefined, pkgOpts()) : null;
   const testAt = r.steps.findIndex(x => /^test/i.test(r.chapters[x.ch] || ''));
   if (PKG) {
     const tzFix = (r.nodes[0].fields || []).some(f => f.id === 'hours') && !(r.nodes[0].fields || []).some(f => f.id === 'tz');
     const fixes = [...groupNotes(PKG.notes), ...(tzFix ? ['Recurrence: set Time zone (the hour is read as UTC).'] : [])];
     h += `<h4 class="rx-h">2 · ⭐ Import the flow (recommended)</h4>
     ${PKG.missing.length ? `<div class="small" style="color:#d92d2d">🔴 Fill in first: ${esc(PKG.missing.join(', '))}</div>` : ''}
-    <button class="btn pri" data-pkg="1" ${PKG.missing.length ? 'disabled' : ''}>⬇️ Download flow package (.zip)</button>
+    <button class="btn pri" data-pkg="1" ${PKG.missing.length ? 'disabled' : ''}>⬇️ Download flow package (.zip)</button>${PKG.upgraded ? ' <span class="tag">uses your real IDs</span>' : ''}
+    ${upgHTML()}
     <ol class="small rx-ol">
       <li><a href="https://make.powerautomate.appsplatform.us" target="_blank" rel="noopener">Power Automate (DoD)</a> → <b>My flows</b> → <b>Import</b> → <b>Import Package (Legacy)</b> → <b>Upload</b> the .zip.</li>
       <li><b>Import setup</b> → <b>Create as new</b>. Each connection under <b>Related resources</b> → <b>Select during import</b> → pick yours → <b>Save</b>.</li>
@@ -349,6 +377,9 @@ function renderWizardForm(r, step) {
       <li><b>Save</b> → <b>Flow checker</b>.</li></ol>
     ${swapButtons(r)}
     ${testAt >= 0 ? `<h4 class="rx-h">3 · Test</h4><button class="btn sm rx-wrap" data-act="guidedat" data-step="${testAt}" title="${esc(r.chapters[r.steps[testAt].ch])}">Imported it → go to the Test steps</button>` : ''}
+    <h4 class="rx-h">📄 One-page SOP</h4>
+    <p class="small">What it does, who owns it, where its pieces live, and how to fix it, from your Inputs. Opens a print-ready page (Save as PDF). Keep it with the flow’s export.
+    <button class="btn sm" data-act="sop">📄 Open the SOP</button></p>
     <h4 class="rx-h muted">Or build it by hand</h4>
     <p class="small">If import is blocked or errors: <button class="btn sm" data-act="guidedat" data-step="${r.steps.findIndex(x => /^create the flow$/i.test(r.chapters[x.ch] || ''))}">Guided Build, step by step</button> <button class="btn sm" data-act="sheet">⬇ Build sheet (text checklist)</button></p>`;
   } else {
@@ -422,7 +453,7 @@ function groupNotes(notes) {
 // Guided Build, "Create the flow" chapter: offer the import shortcut instead of building by hand.
 function shortcutHTML(r, st, inp) {
   if (!RECIPES.includes(r) || !/^create the flow$/i.test(r.chapters[st.ch] || '')) return '';
-  PKG = flowPackage(r, inp); if (!PKG) return '';
+  PKG = flowPackage(r, inp, undefined, pkgOpts()); if (!PKG) return '';
   const testAt = r.steps.findIndex(s => /^test/i.test(r.chapters[s.ch] || ''));
   return `<details class="shortcut"><summary>⚡ <b>Shortcut: import the whole flow instead</b> <span class="small muted">(skips chapters ${st.ch + 1} to ${r.chapters.findIndex(c => /^test/i.test(c))})</span></summary>
     <ol class="small">
@@ -611,6 +642,7 @@ const KINDS = {
   training: { label: 'Training schedule', fields: [['colId', /^(eventid|id|uid|eventno|event#)$/], ['colTitle', /^(event|eventname|training|trainingevent|activity|title|subject)$/],
     ['colStart', [/^start.*(datetime|iso)/, /start|begin|^date$|^from$/]], ['colEnd', [/^end.*(datetime|iso)/, /end|finish|stop|^to$/]],
     ['colSyncId', /outlookeventid|meetingid/], ['colSyncStatus', /syncstatus/], ['colSyncFp', /fingerprint/], ['colInclude', /syncinclude|includeinsync|oncalendar/],
+    ['colReminder', /reminder/], ['colShowAs', /showas|freebusy/],
     ['colLoc', /location|where|range|site|place|^loc$/], ['colOIC', /oic|poc|ncoic|lead|instructor|facilitator/], ['colContact', /contact|phone/], ['colDesc', /description|details|notes/],
     ['colLinks', /links?$|url/], ['colRef', /orderref|reference|opord|fragord/], ['colUniform', /uniform|attire|dress/], ['colStatus', /status/],
     ['colAtt', /attendees|invite/], ['colAud', /audience|^who$|participants|^unit$|section/]],
@@ -656,7 +688,7 @@ async function otkAdd(files) {
 const FIT_ACTIONS = {
   roster: [['roster', 'Roster Merge: add as a source']],
   tasking: [['tasking', 'Tasking Tracker: add as a source']],
-  training: [['calsync', 'Training Calendar Sync'], ['trainplan', 'Training Plan Page'], ['onenote-match', 'Match my OneNote page']],
+  training: [['calsync', 'Training Calendar Sync'], ['calweek', 'Week Ahead Digest'], ['trainplan', 'Training Plan Page'], ['onenote-match', 'Match my OneNote page']],
   mtoe: [['mtoe', 'Line & Block: build Positions from this MTOE']],
   positions: [['lbchart', 'Line & Block: draw the chart']],
 };
@@ -687,7 +719,7 @@ function otkUse(a, it, t, k) {
     if (blank >= 0) d.sources[blank] = src; else d.sources.push(src);
     toast('Source added: pick the file path'); return go(a, 1);
   }
-  if (a === 'calsync' || a === 'trainplan') {
+  if (a === 'calsync' || a === 'calweek' || a === 'trainplan') {
     const d = rdata(getRecipe(a)).inputs;
     if (t.xlName) d.table = t.xlName;
     Object.entries(m).forEach(([f, h]) => { d[f] = h; });
@@ -718,6 +750,8 @@ function pageOffice() {
     <li>Get the group owner role on your section's Team. The Team <i>is</i> a Microsoft 365 group.</li></ul>`)}
   ${card(['OneNote', 'PowerPoint', 'Word'], '3 · Training meeting slides from OneNote + FRAGORDs', `<ul>
     <li><b>Calendar:</b> <a href="#/wizard" data-recipe-link="calsync">Training Calendar Sync recipe</a> turns the master training workbook into Outlook meetings that update and cancel on everyone's calendar.</li>
+    <li><b>Workbook:</b> <button class="btn sm" data-act="wbtpl">⬇ Blank master training workbook (.xlsx)</button> with the drop-downs, pop-up checks and colour rules built in.</li>
+    <li><b>Weekly digest:</b> <a href="#/wizard" data-recipe-link="calweek">Training Week Ahead Digest recipe</a> emails you every Monday: the next 7 days, plus any row the sync could not put on the calendar.</li>
     <li><b>OneNote plan:</b> <a href="#/wizard" data-recipe-link="trainplan">Monthly Training Plan Page recipe</a> writes next month's events from the same workbook to your training plan notebook.</li>
     <li>No standard connector edits PowerPoint files. The free path is <b>one source of truth</b>: a “Training Events” SharePoint list (built from the FRAGORD + schedule table your GenAI produces).</li>
     <li>From that list: a <b>Create HTML table</b> flow emails or OneNote-pages the next 6 weeks. For slides, Excel for the web “Copy as picture” into the deck, or embed the list view in the meeting's Teams tab.</li>
@@ -1138,6 +1172,11 @@ document.addEventListener('click', async e => {
   const r = S.recipeId ? currentRecipe() : null;
   switch (d.act) {
     case 'change': S.recipeId = null; save(); return route();
+    case 'upgclear': UPG = null; return route();
+    case 'sop': { const w = window.open(URL.createObjectURL(new Blob([sopHTML(sopSpec(r, effInputs(r)))], { type: 'text/html' })), '_blank');
+      if (!w) toast('Pop-up blocked: allow pop-ups for this site'); return; }
+    case 'wbtpl': { let b; try { b = templateBlob({ cats: ($('#tplcats')?.value || '').split(',').filter(x => x.trim()).length ? $('#tplcats').value.split(',') : DEFAULT_CATS }); } catch (er) { return toast(er.message); }
+      const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'Master-Training-and-Events-TEMPLATE.xlsx'; a.click(); return toast('Downloaded ✓ Save it to SharePoint, then point the flow at it'); }
     case 'deps': S.deps = !S.deps; save(); return refreshPreview(r);
     case 'addsrc': rdata(r).sources.push({}); save(); return route();
     case 'copyrows': return copy(sourcesTSV(r));
@@ -1235,6 +1274,10 @@ document.addEventListener('change', e => {
   if (e.target.id === 'attfile') { addFiles([...e.target.files]); e.target.value = ''; return; }
   if (e.target.id === 'setfile' && e.target.files[0]) { setLoad(e.target.files[0]); e.target.value = ''; return; }
   if (e.target.id === 'dscfile') { dscAdd([...e.target.files]); e.target.value = ''; return; }
+  if (e.target.id === 'upgfile' && e.target.files[0]) { const f = e.target.files[0]; e.target.value = '';
+    readFlowIds(f).then(x => { UPG = { ...x, xi: 0, ci: 0, rid: S.recipeId }; upgPick(); if (!x.excel.length && !x.calendars.length && !x.onenote.length) UPG.err = 'No workbook, calendar or OneNote IDs found in that flow. The package keeps its placeholders.'; },
+      er => { UPG = { err: er.message, excel: [], calendars: [], onenote: [] }; }).then(() => { route(); toast(UPG.err ? 'Could not use that export' : 'Read ✓ Download the package again'); }); return; }
+  if (e.target.id === 'upgxl' || e.target.id === 'upgcal') { UPG[e.target.id === 'upgxl' ? 'xi' : 'ci'] = +e.target.value; upgPick(); return route(); }
   if (e.target.id === 'otkfile') { otkAdd([...e.target.files]); e.target.value = ''; return; }
   if (e.target.id === 'mtfile' && e.target.files[0]) { mtLoad(e.target.files[0]); e.target.value = ''; return; }
   if (e.target.id !== 'lbfile' || !e.target.files[0]) return;

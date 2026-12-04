@@ -484,13 +484,15 @@ function calSyncRecipe() {
   const S = tc('colStart'), E = tc('colEnd');
   const nowLocal = "convertFromUtc(utcNow(), '{{tz}}', 'yyyy-MM-ddTHH:mm:ss')";
   const stamp = "formatDateTime(outputs('Now'), 'dd MMM yyyy HHmm')";
-  const fp = 'concat(' + ['colTitle', 'colLoc', 'colStart', 'colEnd', 'colAtt', 'colOIC', 'colContact', 'colDesc', 'colLinks', 'colRef'].map(cs).join(", '|', ") + ')';
+  const fp = 'concat(' + ['colTitle', 'colLoc', 'colStart', 'colEnd', 'colAtt', 'colOIC', 'colContact', 'colDesc', 'colLinks', 'colRef', 'colReminder', 'colShowAs'].map(cs).join(", '|', ") + ')';
   const att = `if(or(empty(${tc('colAtt')}), equals(toLower(${tc('colAtt')}), 'organizer')), '', replace(${tc('colAtt')}, ' ', ''))`;
   const body = `concat('<b>POC:</b> ', ${cs('colOIC')}, if(empty(${tc('colContact')}), '', concat(' (', ${cs('colContact')}, ')')), '<br><b>Location:</b> ', ${cs('colLoc')}, `
     + `if(empty(${tc('colRef')}), '', concat('<br><b>Reference:</b> ', ${cs('colRef')})), `
     + `if(empty(${tc('colDesc')}), '', concat('<br><br>', replace(${cs('colDesc')}, decodeUriComponent('%0A'), '<br>'))), `
     + `if(empty(${tc('colLinks')}), '', concat('<br><br><b>Links:</b> ', ${cs('colLinks')})), `
     + `'<br><br><i>Synced from the master training workbook (', ${tc('colId')}, '). Change the workbook, not this meeting.</i>')`;
+  const rem = `int(if(empty(${tc('colReminder')}), '15', first(split(${tc('colReminder')}, '.'))))`;
+  const show = `if(empty(${tc('colShowAs')}), 'busy', replace(replace(toLower(${tc('colShowAs')}), 'out of office', 'oof'), 'working elsewhere', 'workingElsewhere'))`;
   const yes = `equals(toLower(${tc('colInclude')}), 'yes')`;
   const live = `and(not(empty(${tc('colSyncId')})), not(startsWith(${cs('colSyncStatus')}, 'Cancelled')))`;
   const valid = `and(equals(length(${S}), 19), equals(length(${E}), 19), greater(${E}, ${S}))`;
@@ -522,6 +524,9 @@ function calSyncRecipe() {
     { id: 'att', label: 'Required attendees', kind: 'auto', v: att, expr: true, why: 'The row’s attendee emails. Blank or “Organizer” = calendar only, nobody invited.' },
     { id: 'loc', label: 'Location', kind: 'auto', v: cs('colLoc'), expr: true },
     { id: 'body', label: 'Body', kind: 'auto', v: body, expr: true, why: 'POC, location, reference, description and links from the row.' },
+    { id: 'rem', label: 'Reminder', kind: 'auto', v: rem, expr: true, why: 'Minutes before start, from the row. Blank = 15. Suspenses: 1440 (1 day).' },
+    { id: 'remOn', label: 'Is reminder on', kind: 'auto', v: `not(equals(${rem}, 0))`, expr: true, why: '0 in the reminder column = no reminder.' },
+    { id: 'show', label: 'Show as', kind: 'auto', v: show, expr: true, why: 'Busy / Free / Tentative / Out of office / Working elsewhere from the row. Blank = Busy. Suspenses = Free, so they don’t block anyone’s day.' },
     { id: 'resp', label: 'Response requested', kind: 'auto', v: 'No', why: 'Saves the calendar from dozens of “Accepted” emails.' },
   ];
   const isCase = (id, title, word, why, yes) => ({ id, title, rename: true, type: 'cond', ic: 'ctl', g: '◇', conn: 'Control', doc: 'condition', search: 'Condition',
@@ -549,6 +554,8 @@ function calSyncRecipe() {
     { id: 'colDesc', label: 'Column: description (optional)', def: 'Description_Details' },
     { id: 'colLinks', label: 'Column: links (optional)', def: 'Supporting_Links' },
     { id: 'colRef', label: 'Column: order / reference (optional)', def: 'Order_Reference' },
+    { id: 'colReminder', label: 'Column: reminder minutes (optional)', def: 'Reminder_Minutes', help: 'Whole minutes before start: 15, 60, 1440 (1 day). 0 = no reminder. Blank = 15.' },
+    { id: 'colShowAs', label: 'Column: show as (optional)', def: 'Show_As', help: 'Busy, Free, Tentative, Out of office or Working elsewhere. Blank = Busy. Suspenses usually Free.' },
     { id: 'colSyncId', label: 'Flow column: Outlook meeting ID', def: 'Outlook_Event_ID', help: 'Filled by the flow. This is its memory: which meeting belongs to which row.' },
     { id: 'colSyncStatus', label: 'Flow column: sync status', def: 'Sync_Status', help: 'Filled by the flow: Created / Updated / Cancelled / Not synced / Error, with the time.' },
     { id: 'colSyncFp', label: 'Flow column: fingerprint', def: 'Sync_Fingerprint', help: 'Filled by the flow: a snapshot of the row, so meetings only update when something changed.' },
@@ -586,7 +593,7 @@ function calSyncRecipe() {
         ]),
         isCase('cU', 'Update?', 'update', 'Live meeting whose details changed.', [
           { id: 'upd', title: 'Update meeting', rename: true, ic: 'ol', g: 'O', conn: 'Office 365 Outlook', doc: 'outlook', search: 'Update event (V4)',
-            fields: [CAL, { id: 'id', label: 'Id', req: true, kind: 'auto', v: tc('colSyncId'), expr: true }, ...meetingFields.slice(0, 7)] },
+            fields: [CAL, { id: 'id', label: 'Id', req: true, kind: 'auto', v: tc('colSyncId'), expr: true }, ...meetingFields.filter(f => f.id !== 'resp')] },
           writeRow('wU', 'Write updated', [['colSyncStatus', `concat('Updated ', ${stamp})`], ['colSyncFp', "outputs('Row_fingerprint')"]]),
         ]),
         isCase('cX', 'Cancel?', 'cancel', 'Row set to No while its meeting is still live and upcoming.', [
@@ -619,7 +626,8 @@ function calSyncRecipe() {
     spTypes: ['permanent ID', 'meeting title', 'text', 'emails; or blank', 'Yes / No', 'ISO text', 'ISO text', 'text'], target: '.sp-cols', title: 'Give every event a permanent ID',
     text: 'Without an ID that never changes, a flow cannot tell “same event, new time” from “brand-new event”. That is where duplicates come from.',
     do: ['Every row in the Excel **table** needs a [[v:{{colId}}]] like [[v:TY27-DEC-001]]. Never reuse or renumber one', '[[v:{{colInclude}}]]: [[v:Yes]] = on the calendar, [[v:No]] = keep off (cancels it if it was sent)', '[[v:{{colAtt}}]]: emails separated by [[v:;]] with no spaces. Group emails work. Blank = calendar only'],
-    why: 'Moved dates become **updates** that slide on everyone’s calendar, not a second meeting.' });
+    why: 'Moved dates become **updates** that slide on everyone’s calendar, not a second meeting.',
+    alt: 'Starting from scratch? Preview → **Review & export** → **Workbook template (.xlsx)** gives you this whole workbook, checks and colours included.' });
   add({ ch: 0, screen: 'sp', sp: 'cols', spCols: ['Start_Date', 'Start_Time', '{{colStart}}'], spTypes: ['2026-12-12 (Text)', '08:00 (Text)', 'formula'], target: '.sp-cols', title: 'Start and End as ISO text',
     do: ['Format the Date and Time columns as **Text** (Home → Number → Text) so Excel keeps what you type', `[[v:{{colStart}}]] formula: [[v:${iso('Start')}]]`, `[[v:{{colEnd}}]] formula: [[v:${iso('End')}]]`, 'Result looks like [[v:2026-12-12T08:00:00]]: local time, no “Z”'],
     why: 'Text in a fixed shape means no time-zone surprises and no numbers like 46012.5.',
@@ -659,7 +667,7 @@ function calSyncRecipe() {
   add({ ch: 4, screen: 'designer', show: upTo('cC'), sel: 'cC', panel: 'params', target: '[data-node="cC"]', title: 'Create? box',
     do: ['**Condition** → rename [[v:Create?]]', "Left (fx): [[v:outputs('Decision')]] · **is equal to** · Right: [[v:create]]"] });
   add({ ch: 4, screen: 'designer', show: upTo('crt'), sel: 'crt', panel: 'params', target: '[data-node="crt"]', title: 'True → create the meeting',
-    do: ['In **True**: **Create event (V4)** (Office 365 Outlook) → rename [[v:Create meeting]]', 'Calendar id: pick **{{calName}}** from the dropdown', `Subject [[v:${tc('colTitle')}]] · Start [[v:${S}]] · End [[v:${E}]]`, 'Time zone: pick the dropdown entry for [[v:{{tz}}]], e.g. “(UTC-05:00) Eastern Time (US & Canada)”', `Required attendees [[v:${att}]]`, `Location [[v:${cs('colLoc')}]] · Body [[v:${body}]]`, 'Show all → Response requested: **No**'], doc: 'outlook' });
+    do: ['In **True**: **Create event (V4)** (Office 365 Outlook) → rename [[v:Create meeting]]', 'Calendar id: pick **{{calName}}** from the dropdown', `Subject [[v:${tc('colTitle')}]] · Start [[v:${S}]] · End [[v:${E}]]`, 'Time zone: pick the dropdown entry for [[v:{{tz}}]], e.g. “(UTC-05:00) Eastern Time (US & Canada)”', `Required attendees [[v:${att}]]`, `Location [[v:${cs('colLoc')}]] · Body [[v:${body}]]`, `Show all → Reminder [[v:${rem}]] · Is reminder on [[v:not(equals(${rem}, 0))]]`, `Show as [[v:${show}]] · Response requested: **No**`], doc: 'outlook' });
   add({ ch: 4, screen: 'designer', show: upTo('wC'), sel: 'wC', panel: 'params', target: '[data-node="wC"]', title: 'Write the meeting ID back to the row',
     do: ['Under it: **Update a row** (Excel Online (Business)) → rename [[v:Write created]] → same Location / Library / File / Table', `Key Column [[v:{{colId}}]] · Key Value [[v:${tc('colId')}]]`, "[[v:{{colSyncId}}]] = [[v:outputs('Create_meeting')?['body/id']]]", `[[v:{{colSyncStatus}}]] = [[v:concat('Created ', ${stamp})]]`, "[[v:{{colSyncFp}}]] = [[v:outputs('Row_fingerprint')]]"],
     why: 'That ID is the flow’s memory. Next run, the row is “live” and is only touched when it changes.' });
@@ -686,6 +694,139 @@ function calSyncRecipe() {
 
   return { id: 'calsync', name: 'Training Calendar Sync', icon: '📅', flowName: 'Training Calendar Sync',
     summary: 'Turn the master training workbook into real Outlook meetings on one calendar: creates new events, moves changed ones, cancels rows set to No. The workbook is the log: no SharePoint lists, no duplicates.',
+    sop: {
+      daily: ['**Add** an event: new row at the bottom of the table, next unused [[v:{{colId}}]], [[v:{{colInclude}}]] = Yes. It is on the calendar within {{every}} hours.',
+        '**Change** an event: edit the row (keep its ID). The meeting moves and attendees get an update.',
+        '**Cancel**: set [[v:{{colInclude}}]] to No. **Never delete a synced row**: a deleted row cannot cancel its meeting.',
+        'Never type in [[v:{{colSyncId}}]], [[v:{{colSyncStatus}}]] or [[v:{{colSyncFp}}]] (grey). Red cells = fix before the next run.',
+        'Do not edit synced meetings in Outlook: the next change in the workbook overwrites them.'],
+      fix: ['Red **Not synced** in [[v:{{colSyncStatus}}]]: Start/End blank or End before Start. Fix the dates; the next run creates it.',
+        'Red **Error …**: read the message in the cell. Meeting deleted in Outlook by hand? Clear that row’s [[v:{{colSyncId}}]] (Delete key) and a fresh one is made.',
+        '**Duplicate meeting**: delete the extra one in Outlook, keep the one whose ID is in the row.',
+        'Calendar missing from the dropdown: the mailbox owner must share it with you as **Can edit**, and you must accept the invite.'] },
+    inputs, nodes, deps, chapters, steps: s };
+}
+
+/* ------------------------------------------------------------------ */
+/* Weekly calendar digest: next 7 days + rows that did not sync         */
+/* ------------------------------------------------------------------ */
+function calWeekRecipe() {
+  const I = h => `trim(coalesce(item()?['{{${h}}}'], ''))`;
+  const yes = `equals(toLower(${I('colInclude')}), 'yes')`;
+  const nowX = "convertFromUtc(utcNow(), '{{tz}}', 'yyyy-MM-ddTHH:mm:ss')";
+  const endX = "addDays(outputs('Now'), 7, 'yyyy-MM-ddTHH:mm:ss')";
+  const weekC = `@and(${yes}, equals(length(${I('colStart')}), 19), greaterOrEquals(${I('colStart')}, outputs('Now')), less(${I('colStart')}, outputs('Week_end')))`;
+  const probC = `@and(${yes}, or(less(length(${I('colEnd')}), 19), greaterOrEquals(${I('colEnd')}, outputs('Now'))), `
+    + `or(startsWith(${I('colSyncStatus')}, 'Error'), startsWith(${I('colSyncStatus')}, 'Not synced'), and(empty(${I('colSyncId')}), greaterOrEquals(${I('colEnd')}, outputs('Now')))))`;
+  const weekCols = `When = formatDateTime(item()?['{{colStart}}'], 'ddd dd MMM HHmm') · Event = item()?['{{colTitle}}'] · Location = item()?['{{colLoc}}'] · POC = item()?['{{colOIC}}'] · On calendar = if(empty(${I('colSyncId')}), 'NO', 'Yes')`;
+  const probCols = `Event ID = item()?['{{colId}}'] · Event = item()?['{{colTitle}}'] · Start = item()?['{{colStart}}'] · Problem = if(empty(${I('colSyncStatus')}), 'Not on the calendar yet. The next sync run should add it.', item()?['{{colSyncStatus}}'])`;
+  const subj = "Training week ahead: @{length(body('Next_7_days'))} events@{if(empty(body('Needs_attention')), '', concat(' · ', length(body('Needs_attention')), ' need attention'))}";
+  const tbl = n => `replace(body('${n}'), '<table>', '<table border="1" cellpadding="4" style="border-collapse:collapse">')`;
+  const body = "<h3>Next 7 days: @{formatDateTime(outputs('Now'), 'ddd dd MMM')} to @{formatDateTime(outputs('Week_end'), 'ddd dd MMM yyyy')}</h3>"
+    + `@{if(empty(body('Next_7_days')), '<p>Nothing scheduled.</p>', ${tbl('Week_table')})}`
+    + "<h3>Needs attention</h3>"
+    + `@{if(empty(body('Needs_attention')), '<p>None. Every upcoming row is on the calendar.</p>', ${tbl('Problem_table')})}`
+    + '<p><i>Fix problems in the workbook ({{file}}): red cells show what is wrong. The calendar sync picks up the change on its next run.</i></p>';
+
+  const inputs = [
+    { id: 'site', label: 'SharePoint / Teams site URL (where the workbook is)', req: true, ph: 'https://<tenant>.sharepoint-mil.us/teams/YourTeam' },
+    { id: 'lib', label: 'Document library', def: 'Documents' },
+    { id: 'file', label: 'Workbook path inside the library', req: true, ph: '/General/Training/Master Training and Events.xlsx', help: 'Same workbook as Training Calendar Sync.' },
+    { id: 'table', label: 'Excel table name', def: 'MasterEventsTable' },
+    { id: 'colId', label: 'Column: permanent event ID', def: 'Event_ID' },
+    { id: 'colTitle', label: 'Column: meeting title', def: 'Subject' },
+    { id: 'colStart', label: 'Column: start (ISO text)', def: 'Start_DateTime_ISO' },
+    { id: 'colEnd', label: 'Column: end (ISO text)', def: 'End_DateTime_ISO' },
+    { id: 'colLoc', label: 'Column: location', def: 'Location' },
+    { id: 'colOIC', label: 'Column: POC / facilitator', def: 'Primary_POC_Facilitator' },
+    { id: 'colInclude', label: 'Column: on the calendar? (Yes/No)', def: 'Sync_Include' },
+    { id: 'colSyncId', label: 'Flow column: Outlook meeting ID', def: 'Outlook_Event_ID' },
+    { id: 'colSyncStatus', label: 'Flow column: sync status', def: 'Sync_Status' },
+    { id: 'to', label: 'Send the digest to', req: true, ph: 'first.m.last.mil@army.mil', help: 'Several people: separate with ; (a group email works).' },
+    { id: 'day', label: 'Day', def: 'Monday', type: 'select', options: [['Monday', 'Monday'], ['Sunday', 'Sunday'], ['Friday', 'Friday (for next week)']] },
+    { id: 'hour', label: 'Hour (24h)', def: '6' },
+    { id: 'tz', label: 'Time zone', def: 'Eastern Standard Time', type: 'select',
+      options: [['Eastern Standard Time', 'Eastern'], ['Central Standard Time', 'Central'], ['Mountain Standard Time', 'Mountain'], ['US Mountain Standard Time', 'Arizona'], ['Pacific Standard Time', 'Pacific'], ['Alaskan Standard Time', 'Alaska'], ['Hawaiian Standard Time', 'Hawaii'], ['W. Europe Standard Time', 'Germany / Italy'], ['Korea Standard Time', 'Korea'], ['Tokyo Standard Time', 'Japan']] },
+    { id: 'me', label: 'Your email (for warnings)', req: true, ph: 'first.m.last.mil@army.mil' },
+  ];
+
+  const nodes = [
+    { id: 'trg', title: 'Recurrence', ic: 'rec', g: '⏱', conn: 'Schedule', doc: 'schedule', search: 'Recurrence',
+      fields: [{ id: 'int', label: 'Interval', req: true, kind: 'auto', v: '1' }, { id: 'freq', label: 'Frequency', req: true, kind: 'auto', v: 'Week' },
+        { id: 'tz', label: 'Time zone', kind: 'user', v: '{{tz}}' }, { id: 'wd', label: 'On these days', kind: 'user', v: '{{day}}' },
+        { id: 'hours', label: 'At these hours', kind: 'user', v: '{{hour}}' }, { id: 'mins', label: 'At these minutes', kind: 'auto', v: '7', why: 'A few minutes past the hour dodges the top-of-hour rush.' }] },
+    { id: 'rows', title: 'List training events', rename: true, ic: 'xl', g: 'X', conn: 'Excel Online (Business)', doc: 'excel', search: 'List rows present in a table',
+      fields: [
+        { id: 'loc', label: 'Location', req: true, kind: 'user', v: '{{site}}' },
+        { id: 'lib', label: 'Document Library', req: true, kind: 'user', v: '{{lib}}' },
+        { id: 'file', label: 'File', req: true, kind: 'user', v: '{{file}}', why: 'Pick it with the folder icon.' },
+        { id: 'table', label: 'Table', req: true, kind: 'user', v: '{{table}}' },
+        { id: 'ord', label: 'Order By (advanced)', kind: 'auto', v: '{{colStart}} asc', why: 'The email lists events in date order.' },
+        { id: 'dtf', label: 'DateTime Format (advanced)', kind: 'auto', v: 'ISO 8601' },
+      ], settings: [{ id: 'pag', label: 'Pagination', kind: 'auto', v: 'On · Threshold 5000', why: 'Default is only 256 rows.' }] },
+    { id: 'now', title: 'Now', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'expr', search: 'Compose',
+      fields: [{ id: 'in', label: 'Inputs', req: true, kind: 'auto', v: nowX, expr: true, why: 'Local time, same shape as the workbook ISO columns.' }] },
+    { id: 'wend', title: 'Week end', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'expr', search: 'Compose',
+      fields: [{ id: 'in', label: 'Inputs', req: true, kind: 'auto', v: endX, expr: true }] },
+    { id: 'wk', title: 'Next 7 days', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'dataOps', search: 'Filter array',
+      fields: [{ id: 'from', label: 'From', req: true, kind: 'auto', v: "outputs('List_training_events')?['body/value']", expr: true },
+        { id: 'cond', label: 'Condition (Edit in advanced mode)', req: true, kind: 'auto', v: weekC, expr: true, why: 'Rows set to Yes that start in the next 7 days.' }] },
+    { id: 'pb', title: 'Needs attention', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'dataOps', search: 'Filter array',
+      fields: [{ id: 'from', label: 'From', req: true, kind: 'auto', v: "outputs('List_training_events')?['body/value']", expr: true },
+        { id: 'cond', label: 'Condition (Edit in advanced mode)', req: true, kind: 'auto', v: probC, expr: true, why: 'Yes rows, not over yet, with an Error or Not synced status, or no meeting ID.' }] },
+    { id: 'wt', title: 'Week table', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'dataOps', search: 'Create HTML table',
+      fields: [{ id: 'from', label: 'From', req: true, kind: 'auto', v: "body('Next_7_days')", expr: true },
+        { id: 'cols', label: 'Columns: Custom', kind: 'auto', v: weekCols, why: 'Each “Header = value” is one row in Custom columns (value with fx).' }] },
+    { id: 'pt', title: 'Problem table', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', doc: 'dataOps', search: 'Create HTML table',
+      fields: [{ id: 'from', label: 'From', req: true, kind: 'auto', v: "body('Needs_attention')", expr: true },
+        { id: 'cols', label: 'Columns: Custom', kind: 'auto', v: probCols }] },
+    { id: 'mail', title: 'Send the digest', rename: true, ic: 'ol', g: 'O', conn: 'Office 365 Outlook', doc: 'outlook', search: 'Send an email (V2)',
+      fields: [{ id: 'to', label: 'To', req: true, kind: 'user', v: '{{to}}' }, { id: 'subj', label: 'Subject', req: true, kind: 'auto', v: subj },
+        { id: 'body', label: 'Body', kind: 'auto', v: body, why: 'Two tables. Empty weeks still send, so you know the flow ran.' },
+        { id: 'imp', label: 'Importance', kind: 'auto', v: "if(empty(body('Needs_attention')), 'Normal', 'High')", expr: true, why: 'High only when something needs fixing.' }] },
+  ];
+  numberNodes(nodes);
+  const deps = [['in:file', 'f:rows.file', 'workbook'], ['n:rows', 'f:wk.from', 'every row'], ['n:now', 'f:wk.cond', 'from'], ['n:wend', 'f:wk.cond', 'to'],
+    ['n:rows', 'f:pb.from', ''], ['n:wk', 'f:wt.from', 'this week'], ['n:pb', 'f:pt.from', 'problems'], ['n:wt', 'f:mail.body', ''], ['n:pt', 'f:mail.body', '']];
+  const chapters = ['Get ready', 'Create the flow', 'Read and sort', 'Build the email', 'Test'];
+  const s = []; const add = o => s.push(o);
+  const ALL = ['trg', 'rows', 'now', 'wend', 'wk', 'pb', 'wt', 'pt', 'mail'];
+  const upTo = id => ALL.slice(0, ALL.indexOf(id) + 1);
+
+  add({ ch: 0, screen: 'sp', sp: 'cols', spCols: ['{{colId}}', '{{colTitle}}', '{{colStart}}', '{{colInclude}}', '{{colSyncId}}', '{{colSyncStatus}}'],
+    spTypes: ['permanent ID', 'text', 'ISO text', 'Yes / No', 'filled by the sync', 'filled by the sync'], target: '.sp-cols', title: 'Same workbook as Calendar Sync',
+    text: 'This only reads the workbook and sends one email. It changes nothing.',
+    do: ['Build **Training Calendar Sync** first: this digest reads its [[v:{{colSyncId}}]] and [[v:{{colSyncStatus}}]] columns'],
+    why: 'One email a week replaces opening the workbook to look for red cells.' });
+  add({ ch: 1, screen: 'pa-home', target: '[data-home="create"]', title: 'Open Power Automate (DoD)', do: ['Go to [[v:https://make.powerautomate.appsplatform.us]] → **+ Create**'], doc: 'usgov' });
+  add({ ch: 1, screen: 'pa-home', home: 'tiles', target: '[data-tile="scheduled"]', title: 'Pick “Scheduled cloud flow”', do: ['Click **Scheduled cloud flow**'] });
+  add({ ch: 1, screen: 'dlg', repeat: '1 · Week', target: '[data-dlg="form"]', title: 'Name it, run weekly',
+    do: ['Flow name: [[v:Training Week Ahead Digest]]', 'Repeat every [[v:1]] [[v:Week]] → **Create**', 'Open Recurrence → Show all: Time zone [[v:{{tz}}]] · On these days [[v:{{day}}]] · At these hours [[v:{{hour}}]] · At these minutes [[v:7]]'] });
+  add({ ch: 2, screen: 'designer', show: upTo('rows'), sel: 'rows', panel: 'params', target: '[data-field="rows.ord"]', title: 'Read the workbook in date order',
+    do: ['**List rows present in a table** → rename [[v:List training events]] → pick [[v:{{file}}]] and [[v:{{table}}]]', 'Show all → Order By [[v:{{colStart}} asc]] · DateTime Format [[v:ISO 8601]]', 'Settings → Pagination **On**, [[v:5000]]'], doc: 'excel' });
+  add({ ch: 2, screen: 'designer', show: upTo('wend'), sel: 'wend', panel: 'params', target: '[data-node="wend"]', title: 'Now and a week from now',
+    do: [`**Compose** → rename [[v:Now]] → fx [[v:${nowX}]]`, `**Compose** → rename [[v:Week end]] → fx [[v:${endX}]]`] });
+  add({ ch: 2, screen: 'designer', show: upTo('wk'), sel: 'wk', panel: 'params', target: '[data-field="wk.cond"]', title: 'Keep the next 7 days',
+    do: ['**Filter array** → rename [[v:Next 7 days]] → From [[v:' + "outputs('List_training_events')?['body/value']" + ']]', `Edit in advanced mode: [[v:${weekC}]]`] });
+  add({ ch: 2, screen: 'designer', show: upTo('pb'), sel: 'pb', panel: 'params', target: '[data-field="pb.cond"]', title: 'Find rows that did not sync',
+    do: ['**Filter array** → rename [[v:Needs attention]] → same From', `Advanced mode: [[v:${probC}]]`],
+    why: 'Catches the red Sync_Status rows and any Yes row still missing a meeting, before the event, not after.' });
+  add({ ch: 3, screen: 'designer', show: upTo('pt'), sel: 'wt', panel: 'params', target: '[data-node="wt"]', title: 'Two tables',
+    do: ['**Create HTML table** → rename [[v:Week table]] → From [[v:' + "body('Next_7_days')" + ']] → Columns **Custom**: each header + value from the Preview tab', '**Create HTML table** → rename [[v:Problem table]] → From [[v:' + "body('Needs_attention')" + ']] → Custom columns from the Preview tab'] });
+  add({ ch: 3, screen: 'designer', show: ['all'], sel: 'mail', panel: 'params', target: '[data-node="mail"]', title: 'Send it',
+    do: ['**Send an email (V2)** → rename [[v:Send the digest]] → To [[v:{{to}}]]', `Subject: [[v:${subj}]]`, 'Body: click **</>** (code view) and paste the body from the Preview tab', "Show all → Importance (fx): [[v:if(empty(body('Needs_attention')), 'Normal', 'High')]]"], doc: 'outlook' });
+  add({ ch: 4, screen: 'designer', show: ['all'], target: '[data-cmd="test"]', title: 'Test it now',
+    do: ['**Save → Flow checker → Test → Manually → Run flow**', 'Check your inbox: two tables, events in date order'], alt: 'Errors? Paste them into **Error Help**.',
+    check: 'Every Monday you see the week ahead and anything the sync could not do. 🎉' });
+
+  return { id: 'calweek', name: 'Training Week Ahead Digest', icon: '📬', flowName: 'Training Week Ahead Digest',
+    summary: 'Every Monday: one email with the next 7 days from the master training workbook, plus any rows the calendar sync could not put on the calendar (Error, Not synced, or no meeting yet).',
+    sop: {
+      daily: ['Read the Monday email. **Needs attention** rows: open the workbook, fix the red cells. The calendar sync does the rest.',
+        'This flow only reads the workbook and sends one email. It never changes the workbook or the calendar.',
+        'No email on Monday = the flow failed or is off. Check My flows → Run history.'],
+      fix: ['“Not on the calendar yet” for an event added today: normal. The next sync run adds it.',
+        'Empty “Next 7 days” but events exist: check they are set to Yes and their Start_DateTime_ISO is filled (not blank or red).'] },
     inputs, nodes, deps, chapters, steps: s };
 }
 
@@ -1440,6 +1581,7 @@ export const RECIPES = [
   suspenseRecipe(),
   groupSyncRecipe(),
   calSyncRecipe(),
+  calWeekRecipe(),
   oneNoteMonthlyRecipe(),
   trainingPlanRecipe(),
   lineBlockRecipe(),

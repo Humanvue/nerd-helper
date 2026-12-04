@@ -274,3 +274,36 @@ export async function readFlowZip(file) {
   const names = []; try { const m = JSON.parse(f[Object.keys(f).find(n => /manifest/i.test(n))] || '{}'); Object.values(m.resources || {}).forEach(r => r.type === 'Microsoft.Flow/flows' && names.push(r.details?.displayName)); } catch { /* optional */ }
   return { text: defs.map(([, v]) => v).join('\n'), names: names.filter(Boolean) };
 }
+
+/* ---------- "Upgrade my export": the picker IDs inside an exported flow ---------- */
+// Reads only definition.json. Returns the Excel workbook, calendar and OneNote IDs the
+// flow's cards already point at, so a new package can reuse them (no re-picking).
+// Nothing leaves this tab.
+export async function readFlowIds(file) {
+  let f; try { f = await unzip(await file.arrayBuffer(), n => /definition\.json$|^manifest\.json$/i.test(n)); } catch { throw new Error('That is not a .zip package. In Power Automate: the flow → … → Export → Package (.zip).'); }
+  const defs = Object.entries(f).filter(([n]) => /definition\.json$/i.test(n));
+  if (!defs.length) throw new Error('No flow definition found in this .zip. Export the flow from Power Automate: … → Export → Package (.zip).');
+  const plain = v => typeof v === 'string' && v && !/^@/.test(v) && !/PICK-/.test(v);
+  const excel = [], calendars = [], onenote = []; let name = '';
+  const seen = new Set(); const once = (k, list, o) => { if (!seen.has(k)) { seen.add(k); list.push(o); } };
+  for (const [, txt] of defs) {
+    let d; try { d = JSON.parse(txt); } catch { continue; }
+    name = name || d.properties?.displayName || '';
+    (function walk(acts) {
+      for (const [card, a] of Object.entries(acts || {})) {
+        const h = a.inputs?.host || {}, p = a.inputs?.parameters || {}, api = String(h.apiId || h.connectionName || '');
+        if (/excelonlinebusiness/i.test(api) && ['source', 'drive', 'file', 'table'].every(k => plain(p[k])))
+          once('x' + p.file + p.table, excel, { card: card.replace(/_/g, ' '), source: p.source, drive: p.drive, file: p.file, table: p.table });
+        if (/office365$/i.test(api)) {
+          const c = /^V\d*Calendar(Post|Patch)Item|^CalendarPostItem|^CalendarPatchItem/i.test(h.operationId || '') ? p.table : (p.calendar ?? p.calendarId);
+          if (plain(c)) once('c' + c, calendars, { card: card.replace(/_/g, ' '), id: c });
+        }
+        if (/onenote/i.test(api) && plain(p.notebookKey) && plain(p.sectionId))
+          once('o' + p.notebookKey + p.sectionId, onenote, { card: card.replace(/_/g, ' '), notebookKey: p.notebookKey, sectionId: p.sectionId });
+        walk(a.actions); if (a.else) walk(a.else.actions);
+        Object.values(a.cases || {}).forEach(c => walk(c.actions)); if (a.default) walk(a.default.actions);
+      }
+    })(d.properties?.definition?.actions);
+  }
+  return { name, excel, calendars, onenote };
+}

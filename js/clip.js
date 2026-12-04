@@ -160,6 +160,9 @@ function genericTry(r, R) {
         const map = { subj: 'subject', start: 'start', end: 'end', tz: 'timeZone', att: 'requiredAttendees', loc: 'location', body: 'body' };
         Object.entries(map).forEach(([id, k]) => { if (has(id)) p['item/' + k] = val(F(n, id)); });
         if (p['item/timeZone'] && TZ_LABEL[p['item/timeZone']]) p['item/timeZone'] = TZ_LABEL[p['item/timeZone']];
+        if (has('rem')) p['item/reminderMinutesBeforeStart'] = val(F(n, 'rem'));
+        if (has('remOn')) p['item/isReminderOn'] = val(F(n, 'remOn'));
+        if (has('show')) p['item/showAs'] = val(F(n, 'show'));
         if (has('resp')) p['item/responseRequested'] = /^y/i.test(raw(F(n, 'resp')));
         notes.add(`${n.title}: pick your Calendar id (usually “Calendar”) from the dropdown.`);
         return conn(T, p); }
