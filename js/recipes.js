@@ -489,7 +489,8 @@ function calSyncRecipe() {
   const fp = `concat(${key}, '|', ${cs('colTitle')}, '|', ${dt('colStart')}, '|', ${dt('colEnd')}, '|', ${cs('colLoc')}, '|', ${cs('colOIC')}, '|', ${cs('colUniform')}, '|', ${att}, '|', ${cs('colStatus')})`;
   const body = `concat('<b>OIC:</b> ', ${cs('colOIC')}, '<br><b>Uniform:</b> ', ${cs('colUniform')}, '<br><br><i>Synced from the master training workbook (ID ', ${key}, '). Change the workbook, not this meeting.</i>')`;
   const found = "first(body('Find_in_log'))";
-  const upcoming = `@greaterOrEquals(formatDateTime(item()?['{{colEnd}}'], 'yyyy-MM-ddTHH:mm:ss'), ${nowLocal})`;
+  // Blank Start/End rows (empty table lines, TBD events) are skipped instead of failing formatDateTime.
+  const upcoming = `@and(not(empty(item()?['{{colStart}}'])), greaterOrEquals(formatDateTime(if(empty(item()?['{{colEnd}}']), '1900-01-01', item()?['{{colEnd}}']), 'yyyy-MM-ddTHH:mm:ss'), ${nowLocal}))`;
   const isNew = `and(equals(length(body('Find_in_log')), 0), not(${cancelled}))`;
   const changed = `and(greater(length(body('Find_in_log')), 0), not(equals(${found}?['Fingerprint'], outputs('Fingerprint'))))`;
   const removed = `@and(not(contains(body('Current_IDs'), item()?['Title'])), greater(item()?['Start'], ${nowLocal}))`;
@@ -553,7 +554,7 @@ function calSyncRecipe() {
     { id: 'up', title: 'Upcoming events', rename: true, ic: 'dop', g: '{}', conn: 'Data Operation', badge: '4', doc: 'dataOps', search: 'Filter array',
       fields: [
         { id: 'from', label: 'From', req: true, kind: 'auto', v: "outputs('List_training_events')?['body/value']", expr: true },
-        { id: 'cond', label: 'Condition (Edit in advanced mode)', req: true, kind: 'auto', v: upcoming, expr: true, why: 'Ignores events that are already over, so the first run does not invite people to last year.' },
+        { id: 'cond', label: 'Condition (Edit in advanced mode)', req: true, kind: 'auto', v: upcoming, expr: true, why: 'Ignores events that are already over (so the first run does not invite people to last year) and rows with a blank Start or End (empty table lines, TBD events).' },
       ] },
     { id: 'loop', title: 'For each upcoming event', rename: true, type: 'loop', ic: 'ctl', g: '↻', conn: 'Control', badge: '5', doc: 'applyEach', search: 'For each',
       fields: [{ id: 'from', label: 'Select an output from previous steps', req: true, kind: 'auto', v: "body('Upcoming_events')", expr: true }],
