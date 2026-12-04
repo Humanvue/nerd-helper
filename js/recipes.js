@@ -682,7 +682,7 @@ function calSyncRecipe() {
     check: 'Every upcoming row has an ID, a Start, and an End.' });
   add({ ch: 0, screen: 'sp', sp: 'cols', spCols: ['Title', 'EventId', 'Fingerprint', 'Start'], spTypes: ['exists already (holds the workbook ID)', 'Single line of text', 'Multiple lines of text', 'Single line of text'], target: '.sp-cols', title: 'Create the “{{logList}}” list',
     do: ['On [[v:{{site}}]]: **+ New → List → Blank list** → [[v:{{logList}}]]', 'Single line of text: [[v:EventId]] [[v:Start]]', 'Multiple lines of text: [[v:Fingerprint]]'],
-    why: 'Title holds the workbook ID. EventId holds Outlook’s meeting ID. That link is the flow’s memory.' });
+    why: 'Title holds the workbook ID. EventId holds Outlook’s meeting ID. That link is the flow’s memory. Type the names exactly, no spaces: SharePoint keeps the first name you type as the column’s permanent internal name, and the flow looks for that.' });
   add({ ch: 0, screen: 'sp', sp: 'cols', spCols: ['Title', 'Emails'], spTypes: ['the Audience value, e.g. Leaders', 'Multiple lines of text: group and/or personal emails, separated by ;'], target: '.sp-cols', title: 'Create the “{{audList}}” list',
     text: 'This decides who each event invites, based on its **{{colAud}}** cell.',
     do: ['**+ New → List → Blank list** → [[v:{{audList}}]]', 'Add a **Multiple lines of text** column: [[v:Emails]]', 'Paste your rows from this site’s **Review & export** step (Edit in grid view → Ctrl+V)', 'Title must match the words used in the workbook’s {{colAud}} column (capitals and spaces do not matter)'],

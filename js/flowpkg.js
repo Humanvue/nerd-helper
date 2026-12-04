@@ -59,12 +59,18 @@ function excelSwap(name, a) {
   };
   return { type: 'Compose', inputs, runAfter: a.runAfter, description: 'Placeholder from the nerd helper: replace with the Excel card (see the inputs).' };
 }
-function placeholderPickers(actions, fixes = [], swaps = []) {
+function placeholderPickers(actions, fixes = [], swaps = [], rootActs = actions) {
   for (const [name, a] of Object.entries(actions || {})) {
     const h0 = a.inputs && a.inputs.host;
     if (h0 && h0.connectionName === 'shared_excelonlinebusiness' && h0.operationId === 'GetItems'
       && !['source', 'drive', 'file', 'table'].some(k => /^@(?!\{')/.test(String((a.inputs.parameters || {})[k] ?? '')))) {
       actions[name] = excelSwap(name, a); swaps.push(name.replace(/_/g, ' '));
+      // Deleting the placeholder clears every field that points at it (new designer, seen Dec 2026).
+      const ref = new RegExp(`\\('${name}'\\)`); const users = [];
+      (function scan(acts) { for (const [k, x] of Object.entries(acts || {})) {
+        if (k !== name && ref.test(JSON.stringify(x.inputs || {}) + JSON.stringify(x.foreach || ''))) users.push([k.replace(/_/g, ' '), JSON.stringify(x.inputs || {}).match(/"(from|foreach)":"(@[^"]+)"/)]);
+        scan(x.actions); if (x.else) scan(x.else.actions); } })(rootActs);
+      users.forEach(([u, m]) => fixes.push(`${u}: deleting the placeholder clears its From. Re-enter it as an expression (fx): ${m ? m[2].replace(/^@/, '') : `outputs('${name}')?['body/value']`}`));
       fixes.push(`${name.replace(/_/g, ' ')}: it imports as a placeholder card. Delete it, then + → Excel Online (Business) → List rows present in a table in the same spot, rename it exactly “${name.replace(/_/g, ' ')}”, and pick Location → Document Library → File → Table (the placeholder card lists your values). Show all → DateTime Format ISO 8601; Settings → Pagination On, 5000.`);
       continue;
     }
@@ -79,8 +85,8 @@ function placeholderPickers(actions, fixes = [], swaps = []) {
       });
       if (changed) fixes.push(`${name.replace(/_/g, ' ')}: pick ${rule.what} again from the dropdowns (they import as placeholders so the import can save).`);
     }
-    placeholderPickers(a.actions, fixes, swaps);
-    if (a.else) placeholderPickers(a.else.actions, fixes, swaps);
+    placeholderPickers(a.actions, fixes, swaps, rootActs);
+    if (a.else) placeholderPickers(a.else.actions, fixes, swaps, rootActs);
   }
   return fixes;
 }
