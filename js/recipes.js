@@ -484,7 +484,7 @@ function calSyncRecipe() {
   const S = tc('colStart'), E = tc('colEnd');
   const nowLocal = "convertFromUtc(utcNow(), '{{tz}}', 'yyyy-MM-ddTHH:mm:ss')";
   const stamp = "formatDateTime(outputs('Now'), 'dd MMM yyyy HHmm')";
-  const fp = 'concat(' + ['colTitle', 'colLoc', 'colStart', 'colEnd', 'colAtt', 'colOIC', 'colContact', 'colDesc', 'colLinks', 'colRef', 'colReminder', 'colShowAs'].map(cs).join(", '|', ") + ')';
+  const fp = 'concat(' + ['colTitle', 'colLoc', 'colStart', 'colEnd', 'colAtt', 'colOIC', 'colContact', 'colDesc', 'colLinks', 'colRef', 'colReminder', 'colShowAs'].map(cs).join(", '|', ") + ", '|', '{{tz}}')";   // zone in the snapshot: fixing it re-sends live meetings once
   const att = `if(or(empty(${tc('colAtt')}), equals(toLower(${tc('colAtt')}), 'organizer')), '', replace(${tc('colAtt')}, ' ', ''))`;
   const body = `concat('<b>POC:</b> ', ${cs('colOIC')}, if(empty(${tc('colContact')}), '', concat(' (', ${cs('colContact')}, ')')), '<br><b>Location:</b> ', ${cs('colLoc')}, `
     + `if(empty(${tc('colRef')}), '', concat('<br><b>Reference:</b> ', ${cs('colRef')})), `
@@ -520,7 +520,7 @@ function calSyncRecipe() {
     { id: 'subj', label: 'Subject', req: true, kind: 'auto', v: tc('colTitle'), expr: true },
     { id: 'start', label: 'Start time', req: true, kind: 'auto', v: S, expr: true, why: 'The workbook’s ISO text, local time, no “Z”. The Time zone field says which zone.' },
     { id: 'end', label: 'End time', req: true, kind: 'auto', v: E, expr: true },
-    { id: 'tz', label: 'Time zone', req: true, kind: 'user', v: '{{tz}}', why: 'In this card’s dropdown it’s labelled like “(UTC-05:00) Eastern Time (US & Canada)”.' },
+    { id: 'tz', label: 'Time zone', req: true, kind: 'user', v: '{{tz}}', why: 'The zone the workbook times are in (where the unit is, e.g. Minnesota = Central). Wrong zone = every meeting shifted by the difference. Dropdown label looks like “(UTC-06:00) Central Time (US & Canada)”.' },
     { id: 'att', label: 'Required attendees', kind: 'auto', v: att, expr: true, why: 'The row’s attendee emails. Blank or “Organizer” = calendar only, nobody invited.' },
     { id: 'loc', label: 'Location', kind: 'auto', v: cs('colLoc'), expr: true },
     { id: 'body', label: 'Body', kind: 'auto', v: body, expr: true, why: 'POC, location, reference, description and links from the row.' },
@@ -559,7 +559,7 @@ function calSyncRecipe() {
     { id: 'colSyncId', label: 'Flow column: Outlook meeting ID', def: 'Outlook_Event_ID', help: 'Filled by the flow. This is its memory: which meeting belongs to which row.' },
     { id: 'colSyncStatus', label: 'Flow column: sync status', def: 'Sync_Status', help: 'Filled by the flow: Created / Updated / Cancelled / Not synced / Error, with the time.' },
     { id: 'colSyncFp', label: 'Flow column: fingerprint', def: 'Sync_Fingerprint', help: 'Filled by the flow: a snapshot of the row, so meetings only update when something changed.' },
-    { id: 'tz', label: 'Time zone', def: 'Eastern Standard Time', type: 'select',
+    { id: 'tz', label: 'Time zone (where the unit is)', help: 'The zone the workbook times are written in. Minnesota = Central. A wrong zone shifts every meeting.', def: 'Eastern Standard Time', type: 'select',
       options: [['Eastern Standard Time', 'Eastern'], ['Central Standard Time', 'Central'], ['Mountain Standard Time', 'Mountain'], ['US Mountain Standard Time', 'Arizona'], ['Pacific Standard Time', 'Pacific'], ['Alaskan Standard Time', 'Alaska'], ['Hawaiian Standard Time', 'Hawaii'], ['W. Europe Standard Time', 'Germany / Italy'], ['Korea Standard Time', 'Korea'], ['Tokyo Standard Time', 'Japan']] },
     { id: 'every', label: 'Check the workbook every (hours)', def: '4' },
     { id: 'me', label: 'Your email (for warnings)', req: true, ph: 'first.m.last.mil@army.mil' },
