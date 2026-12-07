@@ -68,7 +68,9 @@ function shell(route) {
 }
 
 function route() {
-  const r = (location.hash.replace('#/', '') || 'wizard').split('?')[0];
+  const [r, q] = (location.hash.replace('#/', '') || 'wizard').split('?');
+  const g = new URLSearchParams(q || '').get('guide');
+  if (r === 'wizard' && g && getRecipe(g)) { S.recipeId = g; S.view = 'guided'; S.gstep = 0; save(); history.replaceState(null, '', '#/wizard'); }
   shell(r);
   ({ wizard: pageWizard, errors: pageErrors, office: pageOffice, onenote: pageOneNote, lineblock: pageLineBlock, settings: pageSettings, docs: pageDocs }[r] || pageWizard)();
   window.scrollTo(0, 0);
@@ -95,8 +97,11 @@ function pageNewFlow() {
   const tabs = [['recipe', '① Pick a recipe'], ['sentence', '② Build a sentence'], ['plain', '③ Describe in plain English']];
   let body = '';
   if (S.newTab === 'recipe') {
-    body = `<div class="grid2">${RECIPES.map(r => `<button class="rc" data-recipe="${r.id}"><b>${r.icon} ${esc(r.name)}</b><span class="small muted">${esc(r.summary)}</span>
+    const fixes = RECIPES.filter(r => r.guideOnly);
+    body = `<div class="grid2">${RECIPES.filter(r => !r.guideOnly).map(r => `<button class="rc" data-recipe="${r.id}"><b>${r.icon} ${esc(r.name)}</b><span class="small muted">${esc(r.summary)}</span>
       <span class="small" style="margin-top:6px;display:block">${r.steps.length} guided steps · ${r.chapters.length} chapters</span></button>`).join('')}</div>
+      ${fixes.length ? `<h3 style="margin-top:18px">🛠 Fix a flow you already have</h3><div class="grid2">${fixes.map(r => `<button class="rc" data-recipe="${r.id}" data-guide="1"><b>${r.icon} ${esc(r.name)}</b><span class="small muted">${esc(r.summary)}</span>
+        <span class="small" style="margin-top:6px;display:block">${r.steps.length} guided steps</span></button>`).join('')}</div>` : ''}
       <div class="note info">Need something else? Describe it in <b>③ plain English</b> (you can attach screenshots and documents) or use <b>② Build a sentence</b>.</div>`;
   } else if (S.newTab === 'sentence') {
     const miss = sentenceMissing(S.sentence);
@@ -486,7 +491,7 @@ function coachHTML(r, st, i, inp, compact = false) {
 
 function renderScreen(r, st, inp) {
   const site = inp.site || 'your site';
-  if (st.screen === 'designer') return renderDesigner(r, inp, { show: st.show, sel: st.sel, panel: st.panel, search: st.search, pick: st.pick, pickConn: st.pickConn, guided: true, flowName: r.flowName || r.name });
+  if (st.screen === 'designer') return renderDesigner(r, inp, { show: st.show, sel: st.sel, panel: st.panel, search: st.search, pick: st.pick, pickConn: st.pickConn, guided: true, flowName: resolve(r.flowName || r.name, inp).text });
   if (st.screen === 'sp') {
     let body = '';
     if (st.sp === 'newlist') body = `<div style="display:flex;gap:10px"><span class="btn pri" data-sp="new">+ New</span><span class="btn">Page</span><span class="btn">Site contents</span></div>
@@ -497,10 +502,26 @@ function renderScreen(r, st, inp) {
     return `<div class="fake"><div class="topbar" style="background:#036c70">SharePoint · ${esc(site)}</div><div class="body">${body}</div></div>`;
   }
   if (st.screen === 'pa-home') {
-    const main = st.home === 'tiles'
+    const flows = (st.flows || [r.flowName || r.name]).map(x => resolve(x, inp).text);
+    const main = st.home === 'flows'
+      ? `<b>Cloud flows</b><table class="flows" style="margin-top:8px">${flows.map((f, k) => `<tr><td data-flow="${k}"><b>${esc(f)}</b></td><td class="muted small">Scheduled</td><td>✏️ Edit · ▶ Run · ⋯</td></tr>`).join('')}</table>`
+      : st.home === 'tiles'
       ? `<b>Start from blank</b><div class="tiles"><div class="tile" data-tile="automated"><b>Automated cloud flow</b><span class="small muted">Triggered by an event</span></div><div class="tile" data-tile="instant"><b>Instant cloud flow</b><span class="small muted">Triggered manually</span></div><div class="tile" data-tile="scheduled"><b>Scheduled cloud flow</b><span class="small muted">You choose when</span></div></div>`
       : `<b style="font-size:18px">Good morning</b><p class="muted">make.powerautomate.appsplatform.us</p>`;
-    return `<div class="fake"><div class="topbar" style="background:var(--pa)">▦ Power Automate</div><div class="pa-home"><div class="lnav"><div>Home</div><div class="${st.home ? 'on' : ''}" data-home="create">+ Create</div><div>Templates</div><div>My flows</div><div>Connectors</div></div><div class="body">${main}</div></div></div>`;
+    return `<div class="fake"><div class="topbar" style="background:var(--pa)">▦ Power Automate</div><div class="pa-home"><div class="lnav"><div>Home</div><div class="${st.home && st.home !== 'flows' ? 'on' : ''}" data-home="create">+ Create</div><div>Templates</div><div class="${st.home === 'flows' ? 'on' : ''}" data-home="flows">My flows</div><div>Connectors</div></div><div class="body">${main}</div></div></div>`;
+  }
+  if (st.screen === 'xl') {   // the master workbook: flow-owned columns
+    const x = st.xl || {}, rows = x.rows || [];
+    const head = (x.cols || []).map(c => `<th>${esc(resolve(c, inp).text)}</th>`).join('');
+    const body = rows.map(rw => `<tr>${rw.map((v, k) => `<td class="${(x.cls || [])[k] || ''}"${k === x.mark ? ' data-xl="mark"' : ''}>${esc(v)}</td>`).join('')}</tr>`).join('');
+    return `<div class="fake"><div class="topbar" style="background:#107c41">Excel · ${esc((inp.file || 'master training workbook').split('/').pop())}</div><div class="body">
+      <div class="small muted">Sheet: MasterEvents · table ${esc(inp.table || 'MasterEventsTable')}</div><table class="xlgrid" data-xl="grid">${'<tr>' + head + '</tr>'}${body}</table></div></div>`;
+  }
+  if (st.screen === 'ol') {   // Outlook day view: before / after
+    const hours = ['7 AM', '8 AM', '9 AM'];
+    const ev = (st.ol || []).map(e => ({ ...e, slot: e.slot }));
+    return `<div class="fake"><div class="topbar" style="background:#0f6cbd">Outlook · Calendar · ${esc(resolve(st.olCal || '{{calName}}', inp).text)}</div><div class="body"><b>${esc(st.olDay || 'Saturday')}</b>
+      <div class="olday" data-ol="day">${hours.map((h, k) => `<div class="h">${h}</div><div class="s">${ev.filter(e => e.slot === k).map(e => `<div class="ev ${e.bad ? 'bad' : ''}"${e.bad ? '' : ' data-ol="ok"'}>${esc(e.t)}</div>`).join('')}</div>`).join('')}</div></div></div>`;
   }
   if (st.screen === 'dlg') {
     return `<div class="fake"><div class="topbar" style="background:var(--pa)">▦ Power Automate</div><div class="body" style="background:rgba(0,0,0,.25)"><div class="dlg" data-dlg="form"><b style="font-size:16px">Build a cloud flow</b>
@@ -579,7 +600,7 @@ function pageErrors() {
 function showErrMatches(list) {
   const out = $('#errout'); if (!out) return;
   out.innerHTML = list.length ? list.map(({ e }) => `<div class="match"><div class="h">${esc(e.title)}</div><div class="small">${esc(e.cause)}</div>
-    <ol>${e.fix.map(f => `<li>${esc(f)}</li>`).join('')}</ol><div class="small">📘 ${e.docs.map(docLink).join(' · ')}</div></div>`).join('')
+    <ol>${e.fix.map(f => `<li>${esc(f)}</li>`).join('')}</ol>${e.guide ? `<p><a class="btn sm pri" href="#/wizard?guide=${e.guide}">🛠 Walk me through it (Guided Build)</a></p>` : ''}<div class="small">📘 ${e.docs.map(docLink).join(' · ')}</div></div>`).join('')
     : `<div class="card small">No match in the offline library. Try Mode B with a redacted screenshot, or search <a href="https://learn.microsoft.com/search/?terms=power%20automate" target="_blank" rel="noopener">Microsoft Learn ↗</a>.</div>`;
 }
 
@@ -1156,7 +1177,7 @@ document.addEventListener('click', async e => {
   if (d.clip) { const b = CLIP.find(x => x.id === d.clip); if (b) copy(b.json, 'Copied ✓ Now in Power Automate: + → Paste an action'); return; }
   if (d.recipeLink) { S.recipeId = d.recipeLink; S.view = 'preview'; S.wzStep = 0; save(); return; }
   if (d.view) { S.view = d.view; save(); return route(); }
-  if (d.recipe) { S.recipeId = d.recipe; S.view = 'preview'; S.wzStep = 0; S.gstep = 0; S.sel = null; save(); return route(); }
+  if (d.recipe) { S.recipeId = d.recipe; S.view = t.dataset.guide ? 'guided' : 'preview'; S.wzStep = 0; S.gstep = 0; S.sel = null; save(); return route(); }
   if (d.newtab) { S.newTab = d.newtab; save(); return route(); }
   if (d.ai) { S.aiMode = d.ai; save(); return route(); }
   if (d.wz) { S.wzStep = +d.wz; save(); return route(); }

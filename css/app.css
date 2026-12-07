@@ -123,6 +123,10 @@ main{min-height:calc(100vh - 52px)}
 .branch{display:flex;flex-direction:column;align-items:center;border:1px dashed #c6cdd6;border-radius:8px;padding:8px;background:#fff8}
 .branch .bl{font-size:11px;font-weight:700;color:#555;margin-bottom:6px}
 .branch.yes .bl{color:#245b2c}.branch.no .bl{color:#a11}
+.branch.case .bl{color:#1f4e9c}
+.fake .xlgrid{border-collapse:collapse;font-size:12px;margin-top:8px}.fake .xlgrid td,.fake .xlgrid th{border:1px solid #d0d7de;padding:3px 8px;white-space:nowrap}.fake .xlgrid th{background:#1f4e79;color:#fff}.fake .xlgrid td.grey{background:#ededed;color:#595959}.fake .xlgrid td.sel{background:#cfe3f7}.fake .xlgrid td.ok{background:#c6efce;color:#006100}
+.fake .olday{display:grid;grid-template-columns:60px 1fr;gap:0;font-size:12px;margin-top:8px;max-width:520px}.fake .olday .h{color:#555;border-top:1px solid #e3e3e3;padding:4px 6px;height:26px}.fake .olday .s{border-top:1px solid #e3e3e3;position:relative;height:34px}.fake .olday .ev{position:absolute;left:4px;right:4px;top:2px;background:#cde7c4;border-left:4px solid #3f8f2f;padding:2px 6px;border-radius:3px}.fake .olday .ev.bad{background:#f6d0d0;border-left-color:#a11;text-decoration:line-through;opacity:.7}
+.fake .flows td{padding:6px 10px;border-bottom:1px solid #eee}
 .pane{background:#fff;border-left:1px solid #e0e0e0;display:flex;flex-direction:column;min-width:0;overflow:auto}
 .pane .ph{padding:12px 14px 0;display:flex;align-items:center;gap:10px}
 .pane .ph .t{font-weight:600;font-size:14px}

@@ -10,7 +10,7 @@ export function columnMap(src, keys) {
 }
 
 // Number cards in canvas order (1, 2, 3 …)
-function numberNodes(nodes) { let nb = 0; const num = list => list.forEach(n => { n.badge = String(++nb); ['children', 'yes', 'no'].forEach(k => n[k] && num(n[k])); }); num(nodes); }
+function numberNodes(nodes) { let nb = 0; const num = list => list.forEach(n => { n.badge = String(++nb); ['children', 'yes', 'no'].forEach(k => n[k] && num(n[k])); (n.cases || []).forEach(c => num(c.nodes)); }); num(nodes); }
 
 // Expression helpers (built once so every recipe uses identical names)
 const SRC = "items('For_each_source')";
@@ -831,6 +831,100 @@ function calWeekRecipe() {
 }
 
 /* ------------------------------------------------------------------ */
+/* Fix guide: Training Calendar Sync v2 meetings land in the wrong      */
+/* time zone (e.g. an hour early). Edits the flow you already have.     */
+/* ------------------------------------------------------------------ */
+function calTzFixRecipe() {
+  const zones = Object.keys(TZ_LABEL).map(k => [k, k.replace(' Standard Time', '')]);
+  const nowX = "convertFromUtc(utcNow(), '{{tz}}', 'yyyy-MM-ddTHH:mm:ss')";
+  const card = (id, title, ic, g, conn, extra = {}) => ({ id, title, ic, g, conn, rename: true, fields: [], ...extra });
+  const tzCard = { id: 'tz', label: 'Time zone', req: true, kind: 'user', v: '{{tzLabel}}', why: 'Says which zone the workbook times are in. Must be where the unit is.' };
+  const inputs = [
+    { id: 'tz', label: 'Where the unit is (time zone)', def: 'Central Standard Time', type: 'select', options: zones, help: 'Minnesota = Central.' },
+    { id: 'tzLabel', label: 'Same zone, as the Outlook card lists it', def: TZ_LABEL['Central Standard Time'], type: 'select', options: Object.values(TZ_LABEL).map(v => [v, v]) },
+    { id: 'flowName', label: 'Your calendar flow’s name', def: 'Training Calendar Sync v2' },
+    { id: 'digestName', label: 'Your digest flow’s name (if you have it)', def: 'Training Week Ahead Digest' },
+    { id: 'calName', label: 'Calendar the meetings are on', def: 'Unit calendar' },
+    { id: 'file', label: 'Workbook file name', def: 'Master_Training_and_Events.xlsx' },
+    { id: 'table', label: 'Excel table name', def: 'MasterEventsTable' },
+  ];
+  const write = (id, t) => card(id, t, 'xl', 'X', 'Excel Online (Business)');
+  const nodes = [
+    card('trg', 'Recurrence', 'rec', '⏱', 'Schedule', { rename: false, fields: [
+      { id: 'int', label: 'Interval', kind: 'auto', v: '4' }, { id: 'freq', label: 'Frequency', kind: 'auto', v: 'Hour' },
+      { id: 'tz', label: 'Time zone (Advanced parameters)', req: true, kind: 'user', v: '{{tzLabel}}', why: 'Only changes when the runs happen. Harmless, but keep it matching.' }] }),
+    { ...card('try', 'Try', 'ctl', '▣', 'Control'), type: 'scope', children: [
+      write('rows', 'List training events'),
+      card('now', 'Now', 'dop', '{}', 'Data Operation', { fields: [{ id: 'in', label: 'Inputs', req: true, kind: 'auto', v: nowX, expr: true,
+        why: 'Local time now, so past events are skipped. Change only the zone name in the quotes.' }] }),
+      { ...card('loop', 'For each row', 'ctl', '↻', 'Control'), type: 'loop', children: [
+        card('fp', 'Row fingerprint', 'dop', '{}', 'Data Operation'),
+        card('dec', 'Decision', 'dop', '{}', 'Data Operation'),
+        { ...card('sw', 'Do it', 'ctl', '⇄', 'Control'), type: 'switch', cases: [
+          { label: 'Case: Create', nodes: [card('crt', 'Create meeting', 'ol', 'O', 'Office 365 Outlook', { fields: [{ id: 'cal', label: 'Calendar id', kind: 'auto', v: '{{calName}}', why: 'Leave as is.' }, tzCard] }), write('wC', 'Write created')] },
+          { label: 'Case: Update', nodes: [card('upd', 'Update meeting', 'ol', 'O', 'Office 365 Outlook', { fields: [{ id: 'cal', label: 'Calendar id', kind: 'auto', v: '{{calName}}', why: 'Leave as is.' }, tzCard] }), write('wU', 'Write updated')] },
+          { label: 'Case: Cancel', nodes: [card('del', 'Cancel meeting', 'ol', 'O', 'Office 365 Outlook'), write('wX', 'Write cancelled')] },
+          { label: 'Case: Needs fix', nodes: [write('wF', 'Write needs fix')] },
+        ] },
+      ] },
+    ] },
+    { ...card('catch', 'Catch', 'ctl', '▣', 'Control'), type: 'scope', children: [card('mail', 'Send failure alert', 'ol', 'O', 'Office 365 Outlook')] },
+  ];
+  numberNodes(nodes);
+  const ALL = ['trg', 'rows', 'now', 'fp', 'dec', 'crt', 'wC', 'upd', 'wU', 'del', 'wX', 'wF', 'mail'];
+  const s = []; const add = o => s.push(o);
+  const cols = ['Event_ID', 'Start_Date', 'Start_Time', 'Outlook_Event_ID', 'Sync_Status', 'Sync_Fingerprint'];
+  const grey = ['', '', '', 'grey', 'grey', 'grey'];
+  const rowsBefore = [['EVT-0010', '2026-12-12', '08:15', 'AAMk…Q=', 'Created 05 Dec 2026 0600', 'Opening Formation|Drill Floor|…'],
+    ['EVT-0014', '2026-12-12', '08:00', 'AAMk…w=', 'Created 05 Dec 2026 0600', 'Equipment Maintenance|…'], ['EVT-0015', '2026-12-12', '08:00', 'AAMk…g=', 'Created 05 Dec 2026 0600', 'Medical Readiness|…']];
+
+  add({ ch: 0, screen: 'ol', olDay: 'Saturday 12 Dec', ol: [{ slot: 0, t: 'Opening Formation 7:15–7:30 AM (workbook says 08:15)', bad: true }], target: '[data-ol="day"]', title: 'What is wrong',
+    text: 'Every meeting is the same amount early or late. The workbook is right; the flow tells Outlook the times are in the wrong zone.',
+    do: ['Check one: workbook [[v:08:15]] → Outlook shows [[v:7:15]]. 1 hour early = the flow says Eastern, the unit is Central'],
+    why: 'Workbook times have no zone in them. The Outlook card’s **Time zone** decides what “08:15” means.' });
+  add({ ch: 0, screen: 'pa-home', home: 'flows', flows: ['{{flowName}}', '{{digestName}}'], target: '[data-flow="0"]', title: 'Open your flow',
+    do: ['Go to [[v:https://make.powerautomate.appsplatform.us]] → **My flows**', 'Click [[v:{{flowName}}]] → **Edit** (pencil)'], doc: 'usgov' });
+
+  add({ ch: 1, screen: 'designer', show: ['trg'], sel: 'trg', panel: 'params', target: '[data-field="trg.tz"]', title: 'Recurrence: time zone',
+    do: ['Click the **Recurrence** card (top)', 'No Time zone field? Open **Advanced parameters** (or **Show all**)', 'Time zone → [[v:{{tzLabel}}]]'],
+    alt: 'Older designer: click **Show advanced options** on the card.' });
+  add({ ch: 1, screen: 'designer', show: ['trg', 'rows', 'now'], sel: 'now', panel: 'params', target: '[data-field="now.in"]', title: 'Now: the zone in the expression',
+    do: ['Open **Try** → click **Now**', 'Click the purple **fx** token in Inputs: the expression editor opens', 'Change only the name in quotes so it reads: [[v:' + nowX + ']]', '**Update** (or **Add**) to close the editor'],
+    why: 'Keeps “is this event already over?” correct for your zone.', alt: 'Typed it as plain text by mistake (no purple token)? Delete it and enter it again through the **fx** button.' });
+  add({ ch: 1, screen: 'designer', show: ['trg', 'rows', 'now', 'fp', 'dec', 'crt'], sel: 'crt', panel: 'params', target: '[data-field="crt.tz"]', title: 'Create meeting: time zone',
+    do: ['Open **For each row → Do it → Case: Create** → click **Create meeting**', 'Time zone dropdown → [[v:{{tzLabel}}]]', 'Leave **Calendar id** and everything else as is'],
+    alt: 'Cases are side by side: scroll right on the canvas to find Create, Update, Cancel.' });
+  add({ ch: 1, screen: 'designer', show: ['trg', 'rows', 'now', 'fp', 'dec', 'crt', 'wC', 'upd'], sel: 'upd', panel: 'params', target: '[data-field="upd.tz"]', title: 'Update meeting: time zone',
+    do: ['**Case: Update** → click **Update meeting**', 'Time zone → [[v:{{tzLabel}}]]'],
+    why: 'Cancel meeting has no time zone. These are the only two meeting cards to change.' });
+  add({ ch: 1, screen: 'designer', show: ['all'], target: '[data-cmd="save"]', title: 'Save and check',
+    do: ['**Save** (top right)', '**Flow checker**: 0 errors'], check: 'Saved with no errors. New and changed rows now land at the right time.' });
+
+  add({ ch: 2, screen: 'xl', xl: { cols, rows: rowsBefore, cls: grey, mark: 5 }, target: '[data-xl="mark"]', title: 'Clear the fingerprints',
+    text: 'Meetings already on the calendar only move when their row changes. Clearing the fingerprint makes every row count as changed, once.',
+    do: ['Open [[v:{{file}}]] → sheet **MasterEvents**', 'Click the first cell under **Sync_Fingerprint** (column W)', '**Ctrl+Shift+↓** to select to the last row → **Delete**', 'Wait a few seconds for it to save'],
+    why: 'The grey-column check blocks typing, not Delete. Leave Outlook_Event_ID and Sync_Status alone: the ID is how the flow finds each meeting.',
+    alt: 'A pop-up appeared? You typed instead of pressing Delete. Press **Esc** and try again.' });
+
+  add({ ch: 3, screen: 'designer', show: ['all'], target: '[data-cmd="test"]', title: 'Run it once',
+    do: ['Back in the flow: **Test → Manually → Test → Run flow**', 'Wait for green ticks (a minute or two for ~40 rows)'],
+    alt: 'Red X? Open the red card and paste its error into **Error Help** (crop names/emails out of any photo).' });
+  add({ ch: 3, screen: 'xl', xl: { cols, rows: rowsBefore.map(r => [...r.slice(0, 4), 'Updated 07 Dec 2026 1830', r[5]]), cls: ['', '', '', 'grey', 'ok', 'grey'], mark: 4 }, target: '[data-xl="mark"]', title: 'Check the workbook',
+    do: ['Upcoming rows: **Sync_Status** says “Updated …” and **Sync_Fingerprint** is filled again', 'Past events and rows set to No are left alone (normal)'] });
+  add({ ch: 3, screen: 'ol', olDay: 'Saturday 12 Dec', ol: [{ slot: 1, t: 'Opening Formation 8:15–8:30 AM' }], target: '[data-ol="ok"]', title: 'Check Outlook',
+    do: ['Open [[v:{{calName}}]] → 12 Dec', 'The meeting now matches the workbook time'],
+    check: 'Workbook time = Outlook time. Fixed. 🎉', alt: 'Still early? Refresh Outlook (F9). Still wrong: check both Time zone dropdowns again, then repeat “Clear the fingerprints”.' });
+
+  add({ ch: 4, screen: 'pa-home', home: 'flows', flows: ['{{flowName}}', '{{digestName}}'], target: '[data-flow="1"]', title: 'Same fix on the digest',
+    do: ['**My flows** → [[v:{{digestName}}]] → **Edit**', '**Recurrence** → Time zone [[v:{{tzLabel}}]]', '**Now** → fx → [[v:' + nowX + ']]', '**Save**'],
+    why: 'The digest has no meeting cards, so these two are all. Skip this step if you did not import the digest.' });
+
+  return { id: 'calsynctz', guideOnly: true, name: 'Fix: meetings land an hour off', icon: '🕐', flowName: '{{flowName}}',
+    summary: 'Your calendar flow works, but every meeting is early or late by the same amount. Walks you through changing the time zone in the flow you already have and moving the meetings already sent. No re-import.',
+    inputs, nodes, deps: [], chapters: ['Find it', 'Fix the flow', 'Fix meetings already sent', 'Run and check', 'Weekly digest'], steps: s };
+}
+
+/* ------------------------------------------------------------------ */
 /* Monthly OneNote page: gains, losses, rank changes from the roster    */
 /* ------------------------------------------------------------------ */
 function oneNoteMonthlyRecipe() {
@@ -1585,6 +1679,6 @@ export const RECIPES = [
   oneNoteMonthlyRecipe(),
   trainingPlanRecipe(),
   lineBlockRecipe(),
-].map(withAlerts);
+].map(withAlerts).concat([calTzFixRecipe()]);
 
 export function getRecipe(id) { return RECIPES.find(r => r.id === id); }

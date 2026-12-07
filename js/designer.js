@@ -42,7 +42,7 @@ export function docLink(id) {
 
 // Flatten node tree
 export function allNodes(nodes, out = []) {
-  nodes.forEach(n => { out.push(n); ['children', 'yes', 'no'].forEach(k => n[k] && allNodes(n[k], out)); });
+  nodes.forEach(n => { out.push(n); ['children', 'yes', 'no'].forEach(k => n[k] && allNodes(n[k], out)); (n.cases || []).forEach(c => allNodes(c.nodes, out)); });
   return out;
 }
 
@@ -80,6 +80,10 @@ function renderNode(n, o) {
     const no = renderNodeList(n.no || [], o) || '<div class="node ghost">+ Add an action</div>';
     return `<div class="box"><div class="hd${sel}" data-node="${n.id}">${warn}${head}<span class="bdg">${n.badge}</span></div>
       <div class="branches"><div class="branch yes"><div class="bl">TRUE</div>${y}</div><div class="branch no"><div class="bl">FALSE</div>${no}</div></div></div>`;
+  }
+  if (n.type === 'switch') {   // Switch: one column per case
+    const cols = (n.cases || []).map(c => `<div class="branch case"><div class="bl">${esc(c.label)}</div>${renderNodeList(c.nodes || [], o) || '<div class="node ghost">+ Add an action</div>'}</div>`).join('');
+    return `<div class="box"><div class="hd${sel}" data-node="${n.id}">${warn}${head}<span class="bdg">${n.badge}</span></div><div class="branches">${cols}</div></div>`;
   }
   return `<div class="node${sel}" data-node="${n.id}">${warn}${head}<span class="bdg">${n.badge}</span></div>`;
 }
@@ -127,7 +131,7 @@ function renderAddPane(search, pick, pickConn, icon) {
 export function renderDesigner(recipe, inputs, opts = {}) {
   const labels = Object.fromEntries((recipe.inputs || []).map(i => [i.id, i.label]));
   const show = opts.show || ['all'];
-  const visible = n => show.includes('all') || show.includes(n.id) || (n.children || n.yes || n.no ? allNodes([n]).some(c => show.includes(c.id)) : false);
+  const visible = n => show.includes('all') || show.includes(n.id) || (n.children || n.yes || n.no || n.cases ? allNodes([n]).some(c => show.includes(c.id)) : false);
   const o = { sel: opts.sel, inputs, labels, visible };
   const canvas = renderNodeList(recipe.nodes, o) || '<div class="node ghost">+ Add a trigger</div>';
   const selNode = allNodes(recipe.nodes).find(n => n.id === opts.sel);

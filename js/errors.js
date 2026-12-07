@@ -14,7 +14,7 @@ export const ERRORS = [
     p: [/(hour|hr)s? (early|late|off|ahead|behind)/i, /time ?zone.*(wrong|off)/i, /wrong time ?zone/i],
     cause: 'The workbook times are local, and the Outlook card’s Time zone tells Outlook which zone they are in. If that zone is not where the unit is (e.g. Eastern for a Minnesota unit), every meeting shifts by the difference: Eastern vs Central = 1 hour early.',
     fix: ['Create meeting and Update meeting cards: Time zone → the unit’s zone, e.g. “(UTC-06:00) Central Time (US & Canada)”.', 'The “Now” Compose and the Recurrence trigger: use the same zone (e.g. Central Standard Time).', 'Fix the meetings already made: in the workbook select every Sync_Fingerprint cell under the header → press Delete. Next run, each live meeting is re-sent at the right time (one update each).', 'Current site recipe: the zone is part of the fingerprint, so changing it re-sends live meetings by itself.'],
-    docs: ['outlook'] },
+    docs: ['outlook'], guide: 'calsynctz' },
   { id: 'nullprop', title: 'A column is missing or was renamed in a source file',
     p: [/expects its (first |second )?parameters?.*(string|array).*null/i, /property '.*' (doesn't|does not) exist/i, /cannot be evaluated because property/i],
     cause: 'An expression reached for a value that was blank or not there. Most often a header in an Excel source changed (for example “DODID” became “DoD ID”, or gained a trailing space).',

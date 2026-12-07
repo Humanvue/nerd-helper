@@ -118,7 +118,7 @@ function connectorsIn(obj, out = new Set()) {
 // Returns { files: {path: text}, missing[], notes[], connectors[] } or null if the recipe can't be packaged.
 export function flowPackage(r, inputs, now = new Date(), opts = {}) {
   const trg = r.nodes[0];
-  if (!trg || trg.search !== 'Recurrence') return null;
+  if (r.guideOnly || !trg || trg.search !== 'Recurrence') return null;
   const s = buildScopes(r, inputs);
   if (!s.tryOp) return null;
   const missing = [...new Set([...s.missing, ...s.catchMissing])];
