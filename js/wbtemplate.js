@@ -63,7 +63,7 @@ export function templateFiles({ cats = DEFAULT_CATS, today = new Date() } = {}) 
   const DV = [];
   const rng = c => c.length === 1 ? `${c}2:${c}${LAST}` : c;
   const dv = (c, type, title, msg, ptitle, prompt, f1, f2, op) => DV.push(`<dataValidation type="${type}"${op ? ` operator="${op}"` : ''} errorStyle="stop" allowBlank="1" showInputMessage="1" showErrorMessage="1" errorTitle="${esc(title)}" error="${esc(msg)}" promptTitle="${esc(ptitle)}" prompt="${esc(prompt)}" sqref="${rng(c)}">${f1 != null ? `<formula1>${esc(f1)}</formula1>` : ''}${f2 != null ? `<formula2>${esc(f2)}</formula2>` : ''}</dataValidation>`);
-  const ID_OK = 'AND(LEN(A2)=12,MID(A2,5,1)="-",MID(A2,9,1)="-",ISNUMBER(--RIGHT(A2,3)))';
+  const ID_OK = 'AND(LEN(A2)<=40,ISERROR(FIND(" ",A2)))';
   const FY_OK = 'AND(LEN(B2)=4,LEFT(B2,2)="TY",ISNUMBER(--RIGHT(B2,2)))';
   const ATT_OK = 'OR(F2="",F2="Organizer",AND(ISERROR(SEARCH(" ",F2)),ISERROR(SEARCH(",",F2)),RIGHT(F2,1)<>";",LEN(F2)-LEN(SUBSTITUTE(F2,"@",""))=LEN(F2)-LEN(SUBSTITUTE(F2,";",""))+1))';
   const DATE = c => `AND(LEN(${c}2)=10,MID(${c}2,5,1)="-",MID(${c}2,8,1)="-",ISNUMBER(DATEVALUE(${c}2)))`;
@@ -73,8 +73,8 @@ export function templateFiles({ cats = DEFAULT_CATS, today = new Date() } = {}) 
   const ED_OK = `AND(${inner(DATE('L'))},DATEVALUE(L2)>=DATEVALUE(J2))`;
   const ET_OK = `AND(${inner(TIME('M'))},DATEVALUE(L2)+TIMEVALUE(M2)>DATEVALUE(J2)+TIMEVALUE(K2))`;
   const LINK_OK = 'OR(S2="",LEFT(S2,4)="http")';
-  dv('A', 'custom', 'Event_ID format', 'Use the format TY27-DEC-001 (year-period-3 digits). Each ID must be unique. Never reuse or renumber an ID: the flow tracks the meeting by it.',
-    'Event_ID (required)', 'Format TY27-DEC-001. Unique, never changes. New event = next unused number.', `AND(${inner(ID_OK)},COUNTIF($A$2:$A$${LAST},A2)=1)`);
+  dv('A', 'custom', 'Event_ID format', 'Event_ID must be unique, with no spaces, up to 40 characters (e.g. TY27-DEC-070). This ID may already be used in another row. Never reuse or renumber an ID: the flow tracks the meeting by it.',
+    'Event_ID (required)', 'Any unique ID, no spaces (e.g. TY27-DEC-070). Never changes once synced.', `AND(${inner(ID_OK)},COUNTIF($A$2:$A$${LAST},A2)=1)`);
   dv('B', 'custom', 'Fiscal_Year format', 'Use TY + 2 digits, e.g. TY27.', 'Fiscal_Year (required)', 'TY + 2 digits, e.g. TY27.', FY_OK);
   dv('C', 'textLength', 'Training_Period', 'Enter the training period (1-50 characters), e.g. DEC IDT.', 'Training_Period (required)', 'e.g. DEC IDT', '1', '50', 'between');
   dv('D', 'textLength', 'Subject too long', 'Subject is the meeting title: 1-255 characters.', 'Subject (required)', 'Meeting title shown in Outlook. Max 255 characters.', '1', '255', 'between');
