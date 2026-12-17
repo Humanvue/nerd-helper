@@ -243,7 +243,7 @@ function centerCanvas() { document.querySelectorAll('.canvas').forEach(cv => { c
 
 function refreshPreview(r) {
   const inp = effInputs(r);
-  const flowName = r.flowName || r.name;
+  const flowName = resolve(r.flowName || r.name, inp).text;
   const prevX = $('#designer .canvas')?.scrollLeft;
   $('#designer').innerHTML = renderDesigner(r, inp, { show: ['all'], sel: S.sel, panel: S.tab, depsOn: S.deps, flowName });
   $('#legend').innerHTML = renderLegend(r, inp);
@@ -287,7 +287,7 @@ function pkgHTML(r, openImp) {
   const notes = groupNotes(PKG.notes);
   if (hasHours && !hasTz) notes.unshift('Recurrence: the hour is read as UTC. Open the trigger → Time zone → pick yours (e.g. Eastern Standard Time).');
   return `<div class="clip-b clip-pkg"><div><b>Whole flow: download a package (.zip)</b>
-      <div class="small muted">Trigger + Try + Catch in one file for <b>My flows → Import → Import Package (Legacy)</b>. Uses ${esc(PKG.connectors.join(', '))}.</div>
+      <div class="small muted">${esc(r.pkgWhat || 'Trigger + Try + Catch in one file')} for <b>My flows → Import → Import Package (Legacy)</b>. Uses ${esc(PKG.connectors.join(', '))}.</div>
       ${PKG.missing.length ? `<div class="small" style="color:#d92d2d">🔴 Fill in first: ${esc(PKG.missing.join(', '))}</div>` : ''}
       ${notes.length ? `<div class="small"><b>After you import:</b><ul class="clip-notes">${notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul></div>` : ''}</div>
     <div class="clip-act"><button class="btn sm pri" data-pkg="1" ${PKG.missing.length ? 'disabled' : ''}>⬇️ Download flow package</button></div></div>

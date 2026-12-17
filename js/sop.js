@@ -17,7 +17,7 @@ function schedule(trg, inp) {
   if (F('start') && freq === 'Month') s += ` (same day as ${F('start').slice(0, 10)})`;
   return s + (tz ? ` · ${tz}` : '');
 }
-const walk = (nodes, out = [], depth = 0) => { (nodes || []).forEach(n => { out.push([n.title, depth, n.conn]); ['children', 'yes', 'no'].forEach(k => n[k] && n[k].length && walk(n[k], out, depth + 1)); }); return out; };
+const walk = (nodes, out = [], depth = 0) => { (nodes || []).forEach(n => { out.push([n.title, depth, n.conn]); ['children', 'yes', 'no'].forEach(k => n[k] && n[k].length && walk(n[k], out, depth + 1)); (n.cases || []).forEach(c => walk(c.nodes, out, depth + 1)); }); return out; };
 
 // recipe + inputs → SOP spec
 export function sopSpec(r, inp0) {
@@ -33,9 +33,10 @@ export function sopSpec(r, inp0) {
   if (inp.notebook) where.push(['OneNote', `${inp.notebook} → ${inp.section || ''}`]);
   if (inp.to) where.push(['Email goes to', inp.to]);
   if (inp.me) where.push(['Failure alerts go to', inp.me]);
+  (r.sop?.where || []).forEach(([k, v]) => where.push([k, fill(v, inp)]));
   const conns = [...new Set(walk(inner).map(x => x[2]).filter(c => c && !/Control|Data Operation|Schedule/.test(c)))];
   return {
-    title: r.flowName || r.name, purpose: r.summary, schedule: schedule(r.nodes[0], inp), connectors: conns, where,
+    title: fill(r.flowName || r.name, inp), purpose: r.summary, schedule: r.sop?.runs ? fill(r.sop.runs, inp) : schedule(r.nodes[0], inp), connectors: conns, where,
     steps: walk(inner).filter(([t]) => !/^(Try|Catch)$/.test(t)).map(([t, d]) => [t, d]),
     daily: (r.sop?.daily || []).map(x => fill(x, inp)), fix: [...(r.sop?.fix || []).map(x => fill(x, inp)), ...GENERIC_FIX], handover: GENERIC_HANDOVER,
   };

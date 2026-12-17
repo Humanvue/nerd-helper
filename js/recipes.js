@@ -1,3 +1,4 @@
+import { approvalChainRecipe } from './approval.js';
 // Recipes: pre-built flows with wizard inputs, a designer preview, and a guided build.
 // Template syntax in values: {{inputId}}. Unfilled required inputs show RED.
 // Mini-markup in step text: **bold**, [[v:value]] (value chip + copy), [[t:term]] (glossary), [[d:docId]] (doc link)
@@ -1679,6 +1680,6 @@ export const RECIPES = [
   oneNoteMonthlyRecipe(),
   trainingPlanRecipe(),
   lineBlockRecipe(),
-].map(withAlerts).concat([calTzFixRecipe()]);
+].map(withAlerts).concat([approvalChainRecipe(), calTzFixRecipe()]);
 
 export function getRecipe(id) { return RECIPES.find(r => r.id === id); }
