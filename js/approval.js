@@ -123,7 +123,7 @@ export function buildApprovalFlow(inp) {
   };
   const postCard = (toExpr, cardCompose) => ({ type: 'OpenApiConnectionWebhook', inputs: { host: host('shared_teams', 'PostCardAndWaitForResponse'),
     parameters: { poster: 'Flow bot', location: 'Chat with Flow bot', 'body/recipient/to': `@{${toExpr}};`,
-      'body/body/messageBody': `@{string(outputs('${cardCompose}'))}`, 'body/body/updateMessage': 'Response recorded. Thank you.', 'body/body/shouldUpdateCard': true },
+      'body/body/messageBody': `@{string(outputs('${cardCompose}'))}`, 'body/body/updateMessage': 'Response recorded. Thank you.' },
     authentication: AUTH }, limit: { timeout: `P${days}D` } });
   const resp = (a, k) => `body('${a}')?['data']?['${k}']`;
 
