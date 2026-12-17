@@ -194,6 +194,7 @@ export function buildScopes(r, inputs) {
 
 // Returns [{ id, title, what, json, missing[], notes[] }] for a recipe.
 export function clipBlocks(r, inputs) {
+  if (r.buildFlow) return [];   // whole-flow package only (no Try/Catch boxes)
   const s = buildScopes(r, inputs);
   const out = [];
   if (s.tryOp) out.push(r.id === 'suspense'

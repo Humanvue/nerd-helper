@@ -11,7 +11,7 @@ import { buildScopes } from './clip.js';
 const CONNECTORS = {
   shared_sharepointonline: 'SharePoint', shared_office365: 'Office 365 Outlook',
   shared_excelonlinebusiness: 'Excel Online (Business)', shared_office365groups: 'Office 365 Groups',
-  shared_office365users: 'Office 365 Users', shared_onenote: 'OneNote (Business)',
+  shared_office365users: 'Office 365 Users', shared_onenote: 'OneNote (Business)', shared_teams: 'Microsoft Teams',
 };
 const uuid = () => (crypto.randomUUID ? crypto.randomUUID()
   : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, c => (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16)));
@@ -118,13 +118,21 @@ function connectorsIn(obj, out = new Set()) {
 // Returns { files: {path: text}, missing[], notes[], connectors[] } or null if the recipe can't be packaged.
 export function flowPackage(r, inputs, now = new Date(), opts = {}) {
   const trg = r.nodes[0];
-  if (r.guideOnly || !trg || trg.search !== 'Recurrence') return null;
-  const s = buildScopes(r, inputs);
-  if (!s.tryOp) return null;
-  const missing = [...new Set([...s.missing, ...s.catchMissing])];
-
-  const actions = JSON.parse(JSON.stringify({ Try: { ...s.tryOp, runAfter: {} }, Catch: s.catchScope }));
-  const swaps = []; const pickFixes = placeholderPickers(actions, [], swaps, actions, opts.real || {});
+  if (r.guideOnly || !trg) return null;
+  let s, missing, actions, triggers, swaps = [], pickFixes = [];
+  if (r.buildFlow) {   // recipes with their own trigger and actions (e.g. Echelon Approval Chain)
+    const b = r.buildFlow(inputs);
+    s = { notes: b.notes || [] }; missing = b.missing || []; triggers = b.triggers;
+    actions = JSON.parse(JSON.stringify(b.actions));
+  } else {
+    if (trg.search !== 'Recurrence') return null;
+    s = buildScopes(r, inputs);
+    if (!s.tryOp) return null;
+    missing = [...new Set([...s.missing, ...s.catchMissing])];
+    actions = JSON.parse(JSON.stringify({ Try: { ...s.tryOp, runAfter: {} }, Catch: s.catchScope }));
+    pickFixes = placeholderPickers(actions, [], swaps, actions, opts.real || {});
+    triggers = recurrence(trg, s.R);
+  }
   const conns = [...connectorsIn(actions)];
   const flowId = uuid();
   const apiRes = {}, connRes = {}, refs = {};
@@ -132,7 +140,7 @@ export function flowPackage(r, inputs, now = new Date(), opts = {}) {
     apiRes[c] = uuid(); connRes[c] = uuid();
     refs[c] = { connectionName: `${c.replace(/_/g, '-')}-${uuid()}`, source: 'Embedded', id: `/providers/Microsoft.PowerApps/apis/${c}`, tier: 'NotSpecified' };
   });
-  const name = r.flowName || r.name;
+  const name = String(r.flowName || r.name).replace(/\{\{(\w+)\}\}/g, (m, k) => inputs[k] ?? m);
 
   const definition = {
     name: flowId, id: `/providers/Microsoft.Flow/flows/${flowId}`, type: 'Microsoft.Flow/flows',
@@ -143,7 +151,7 @@ export function flowPackage(r, inputs, now = new Date(), opts = {}) {
         $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
         contentVersion: '1.0.0.0',
         parameters: { $connections: { defaultValue: {}, type: 'Object' }, $authentication: { defaultValue: {}, type: 'SecureObject' } },
-        triggers: recurrence(trg, s.R),
+        triggers,
         actions,
         outputs: {},
       },
