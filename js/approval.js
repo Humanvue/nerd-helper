@@ -6,9 +6,11 @@
 // everyone who has touched the item plus a fixed mailbox, with reminders every
 // N days.
 //
-// DoD note: the Teams "Flow bot" poster is not supported in GCC / GCC High / DoD
-// (BotNotInConversationRoster), so cards are posted as the flow owner (User) into
-// a chat the flow creates with each approver.
+// DoD note: in the Army DoD tenant (Dec 2026) PostCardAndWaitForResponse only accepts
+// poster "Flow bot" or "Power Virtual Agents" ("User" fails import), and CreateChat's
+// parameters don't match the public reference. So cards go Flow bot → Chat with Flow
+// bot, straight to the approver's email. Microsoft's docs warn Flow bot can fail in
+// DoD with BotNotInConversationRoster at run time: watch the first test run.
 //
 // Unlike the scheduled recipes, this flow is SharePoint-triggered and long-running,
 // so it is not wrapped in Try/Catch and builds its own package (buildFlow).
@@ -119,10 +121,8 @@ export function buildApprovalFlow(inp) {
     }
     return { type: 'AdaptiveCard', $schema: 'http://adaptivecards.io/schemas/adaptive-card.json', version: '1.4', body, actions };
   };
-  const createChat = member => ({ type: 'OpenApiConnection', inputs: { host: host('shared_teams', 'CreateChat'),
-    parameters: { members: member, topic: `${inp.chatTopic || 'Nomination'} - @{${SM_NAME}}` }, authentication: AUTH } });
-  const postCard = (chatAction, cardCompose) => ({ type: 'OpenApiConnectionWebhook', inputs: { host: host('shared_teams', 'PostCardAndWaitForResponse'),
-    parameters: { poster: 'User', location: 'Group chat', 'body/recipient/groupChatId': `@body('${chatAction}')?['id']`,
+  const postCard = (toExpr, cardCompose) => ({ type: 'OpenApiConnectionWebhook', inputs: { host: host('shared_teams', 'PostCardAndWaitForResponse'),
+    parameters: { poster: 'Flow bot', location: 'Chat with Flow bot', 'body/recipient/to': `@{${toExpr}};`,
       'body/body/messageBody': `@{string(outputs('${cardCompose}'))}`, 'body/body/updateMessage': 'Response recorded. Thank you.', 'body/body/shouldUpdateCard': true },
     authentication: AUTH }, limit: { timeout: `P${days}D` } });
   const resp = (a, k) => `body('${a}')?['data']?['${k}']`;
@@ -149,10 +149,10 @@ export function buildApprovalFlow(inp) {
       else: { actions: { Set_Note_Comment: { ...setvar('varCardNote', 'A comment is required. Please respond again.'), runAfter: {} } } } }],
   ]) };
 
-  const waitApprover = chain([['Approval_Card', compose(card('approve'))], ['Post_Approval_Card', postCard('Create_Chat_Approver', 'Approval_Card')]]);
+  const waitApprover = chain([['Approval_Card', compose(card('approve'))], ['Post_Approval_Card', postCard("outputs('Approver_Email')", 'Approval_Card')]]);
   waitApprover.Send_Approver_Reminder = { ...email("@{outputs('Approver_Email')}", `REMINDER: nomination awaiting your action - @{${SM_NAME}}`,
     `<p style="${F}font-size:14px">The nomination for <b>@{${SM_NAME}}</b> has waited on you (@{outputs('Stage')?['label']}) for another ${days} days. `
-    + `A fresh card is in your Teams chat titled <b>${inp.chatTopic || 'Nomination'} - @{${SM_NAME}}</b>. Add a comment and Approve or Deny there.</p>`
+    + `A fresh card is in your Teams chat with Workflows (Flow bot). Add a comment and Approve or Deny there.</p>`
     + `<p style="${F}font-size:13px"><a href="@{${LINK}}">Open the item in SharePoint</a></p>`), runAfter: { Post_Approval_Card: ['TimedOut'] } };
   waitApprover.Set_Note_Reminder = { ...setvar('varCardNote', 'Reminder: this nomination is still waiting on you.'), runAfter: { Send_Approver_Reminder: ['Succeeded', 'Failed'] } };
   waitApprover.Handle_Approval_Response = handle;
@@ -200,7 +200,6 @@ export function buildApprovalFlow(inp) {
     ['Approver_Email', compose(`@toLower(coalesce(${GI}?[outputs('Stage')?['approverCol']]?['Email'], ''))`)],
     ['Approver_Present', { type: 'If', expression: { and: [{ not: { equals: ["@outputs('Approver_Email')", ''] } }] },
       actions: chain([
-        ['Create_Chat_Approver', createChat("@{outputs('Approver_Email')}")],
         ['Reset_Responded', setvar('varResponded', false)],
         ['Reset_Note', setvar('varCardNote', '')],
         ['Wait_For_Approver', { type: 'Until', expression: "@equals(variables('varResponded'), true)", limit: { count: 60, timeout: 'P30D' }, actions: waitApprover }],
@@ -211,9 +210,9 @@ export function buildApprovalFlow(inp) {
   ]);
 
   /* ---- resubmit branch ---- */
-  const waitSoldier = chain([['Resubmit_Card', compose(card('resubmit'))], ['Post_Resubmit_Card', postCard('Create_Chat_Soldier', 'Resubmit_Card')]]);
+  const waitSoldier = chain([['Resubmit_Card', compose(card('resubmit'))], ['Post_Resubmit_Card', postCard("outputs('Soldier_Email')", 'Resubmit_Card')]]);
   waitSoldier.Send_Soldier_Reminder = { ...email("@{outputs('Soldier_Email')}", 'REMINDER: your nomination is waiting for your correction',
-    `<p style="${F}font-size:14px">Your nomination was returned for correction and is still waiting on you. Check your Teams chat titled <b>${inp.chatTopic || 'Nomination'} - @{${SM_NAME}}</b>, fix the item, then select Resubmit.</p>`
+    `<p style="${F}font-size:14px">Your nomination was returned for correction and is still waiting on you. Check your Teams chat with Workflows (Flow bot), fix the item, then select Resubmit.</p>`
     + `<p style="${F}font-size:13px"><a href="@{${LINK}}">Open the item</a></p>`), runAfter: { Post_Resubmit_Card: ['TimedOut'] } };
   waitSoldier.Set_Note_Soldier_Reminder = { ...setvar('varCardNote', 'Reminder: your nomination is still waiting for your correction.'), runAfter: { Send_Soldier_Reminder: ['Succeeded', 'Failed'] } };
   waitSoldier.Handle_Resubmit = { type: 'Scope', runAfter: { Post_Resubmit_Card: ['Succeeded'] }, actions: chain([
@@ -225,7 +224,6 @@ export function buildApprovalFlow(inp) {
   ]) };
   const resubmitBranch = chain([
     ['Soldier_Email', compose(`@toLower(coalesce(${GI}?['${C.sm}']?['Email'], ${GI}?['Author']?['Email']))`)],
-    ['Create_Chat_Soldier', createChat("@{outputs('Soldier_Email')}")],
     ['Reset_Responded_Resub', setvar('varResponded', false)],
     ['Reset_Note_Resub', setvar('varCardNote', '')],
     ['Wait_For_Soldier', { type: 'Until', expression: "@equals(variables('varResponded'), true)", limit: { count: 60, timeout: 'P30D' }, actions: waitSoldier }],
@@ -293,8 +291,8 @@ export function buildApprovalFlow(inp) {
     inputs: { host: host('shared_sharepointonline', 'GetOnUpdatedItems'), parameters: { dataset: site, table: listId }, authentication: AUTH } } };
 
   const notes = [
-    'Post Approval Card, Post Resubmit Card: Post as = User, Post in = Group chat, Group chat = Conversation ID from the Create Chat card above it. If any box is blank after import, pick them again (DoD tenants can map Teams fields differently). Settings → Timeout should read P' + days + 'D.',
-    'Create Chat Approver, Create Chat Soldier: Members and Topic should be filled in. If “Create a chat” errors about members, add a second member (a backup admin) separated by ;.',
+    'Post Approval Card, Post Resubmit Card: Post as = Flow bot, Post in = Chat with Flow bot, Recipient = the approver or Soldier email. Settings → Timeout should read P' + days + 'D.',
+    'First test run: if Post Approval Card fails with BotNotInConversationRoster, the tenant blocks Flow bot. Paste the error into Error Help.',
     `When an item is created or modified: check Site and List, and Settings → Trigger conditions = @equals(triggerOutputs()?['body/${C.route}'], true).`,
   ];
   return { triggers, actions, missing, notes };
@@ -309,7 +307,7 @@ export function approvalChainRecipe() {
     { id: 'listName', label: 'List name (for the steps and SOP)', req: true, ph: 'MNARNG Federated Intelligence Support (FIS) OML' },
     { id: 'listId', label: 'List ID', req: true, ph: 'Paste the List settings address, or just the ID', help: 'Open List settings and copy the address. It ends with List=%7B…%7D. Paste the whole address; the ID is pulled out of it.' },
     { id: 'g2', label: 'Mailbox that gets every status email', req: true, ph: 'section.list.mailbox@army.mil', help: 'Your staff section’s group mailbox. It is copied on every status change.' },
-    { id: 'chatTopic', label: 'Teams chat title prefix', def: 'FIS OML', help: 'Approvers see a chat from you titled “<this> - <Soldier name>”.' },
+    { id: 'chatTopic', label: 'Short name (flow name prefix)', def: 'FIS OML', help: 'The flow is named “<this> Approval Chain”.' },
     { id: 'remind', label: 'Remind an approver after (days)', def: '7', help: 'The card times out, an email reminder goes out, and a fresh card is posted. Repeats until they act.' },
     { id: 'tz', label: 'Time zone for history stamps', def: 'Central Standard Time', type: 'select',
       options: [['Eastern Standard Time', 'Eastern'], ['Central Standard Time', 'Central'], ['Mountain Standard Time', 'Mountain'], ['Pacific Standard Time', 'Pacific'], ['Alaskan Standard Time', 'Alaska'], ['Hawaiian Standard Time', 'Hawaii']] },
@@ -343,7 +341,7 @@ export function approvalChainRecipe() {
     S('uri', 'Uri', "_api/web/lists(guid'@{outputs('Settings')?['listId']}')/items(@{triggerOutputs()?['body/ID']})/validateUpdateListItem"),
     S('h', 'Headers', 'Accept + Content-Type = application/json;odata=nometadata'),
     S('body', 'Body', `@{string(outputs('${bodyName}'))}`, { why })], { rename: true });
-  const cardNote = 'Post as User · Post in Group chat (Flow bot is not supported in DoD)';
+  const cardNote = 'Post as Flow bot · Post in Chat with Flow bot';
 
   const nodes = [
     SP('trg', 'When an item is created or modified', 'When an item is created or modified', [
@@ -373,12 +371,11 @@ export function approvalChainRecipe() {
               { id: 'ap', title: 'Approver Present', rename: true, type: 'cond', ic: 'ctl', g: '◇', conn: 'Control', doc: 'condition', search: 'Condition',
                 fields: [S('left', 'Choose a value', "outputs('Approver_Email')", { expr: true }), S('op', 'Operator', 'is not equal to'), S('right', 'Choose a value', '(leave blank)')],
                 yes: [
-                  TM('ca', 'Create Chat Approver', 'Create a chat', [S('mem', 'Members', "outputs('Approver_Email')", { expr: true }), S('top', 'Topic', '{{chatTopic}} - <Soldier name>')]),
                   { id: 'wa', title: 'Wait For Approver', rename: true, type: 'loop', ic: 'ctl', g: '↻', conn: 'Control', doc: 'limits', search: 'Do until',
                     fields: [S('until', 'Loop until', "variables('varResponded') is equal to true", { expr: true }), S('lim', 'Change limits', 'Count 60 · Timeout P30D')],
                     children: [
                       DO('ac', 'Approval Card', 'Compose', [S('in', 'Inputs', 'Adaptive card JSON (Guided Build step “The approval card”)')], { doc: 'expr' }),
-                      TM('pac', 'Post Approval Card', 'Post adaptive card and wait for a response', [S('as', 'Post as / in', cardNote), S('chat', 'Group chat', "body('Create_Chat_Approver')?['id']", { expr: true }),
+                      TM('pac', 'Post Approval Card', 'Post adaptive card and wait for a response', [S('as', 'Post as / in', cardNote), S('chat', 'Recipient', "outputs('Approver_Email')", { expr: true }),
                         S('msg', 'Adaptive Card', "@{string(outputs('Approval_Card'))}"), S('to', 'Settings → Timeout', 'P{{remind}}D', { why: 'When it times out the reminder runs and the loop posts a fresh card.' })]),
                       OL('arm', 'Send Approver Reminder', [S('ra', 'Run after', 'Post Approval Card has timed out'), S('to', 'To', "outputs('Approver_Email')", { expr: true })]),
                       { id: 'har', title: 'Handle Approval Response', rename: true, type: 'scope', ic: 'scope', g: '▤', conn: 'Control', doc: 'scopes', search: 'Scope',
@@ -400,12 +397,11 @@ export function approvalChainRecipe() {
             ] },
             { label: `Case: ${STATUS.back}`, nodes: [
               DO('se', 'Soldier Email', 'Compose', [S('in', 'Inputs', "toLower(coalesce(body('Get_item')?['{{colSM}}']?['Email'], body('Get_item')?['Author']?['Email']))", { expr: true })], { doc: 'expr' }),
-              TM('cs', 'Create Chat Soldier', 'Create a chat', [S('mem', 'Members', "outputs('Soldier_Email')", { expr: true }), S('top', 'Topic', '{{chatTopic}} - <Soldier name>')]),
               { id: 'ws', title: 'Wait For Soldier', rename: true, type: 'loop', ic: 'ctl', g: '↻', conn: 'Control', doc: 'limits', search: 'Do until',
                 fields: [S('until', 'Loop until', "variables('varResponded') is equal to true", { expr: true })],
                 children: [
                   DO('rc', 'Resubmit Card', 'Compose', [S('in', 'Inputs', 'Adaptive card: comment (required) + Resubmit button')], { doc: 'expr' }),
-                  TM('prc', 'Post Resubmit Card', 'Post adaptive card and wait for a response', [S('as', 'Post as / in', cardNote), S('chat', 'Group chat', "body('Create_Chat_Soldier')?['id']", { expr: true }), S('to', 'Settings → Timeout', 'P{{remind}}D')]),
+                  TM('prc', 'Post Resubmit Card', 'Post adaptive card and wait for a response', [S('as', 'Post as / in', cardNote), S('chat', 'Recipient', "outputs('Soldier_Email')", { expr: true }), S('to', 'Settings → Timeout', 'P{{remind}}D')]),
                   OL('srm', 'Send Soldier Reminder', [S('ra', 'Run after', 'Post Resubmit Card has timed out')]),
                   { id: 'hr', title: 'Handle Resubmit', rename: true, type: 'scope', ic: 'scope', g: '▤', conn: 'Control', doc: 'scopes', search: 'Scope', fields: [S('ra', 'Run after', 'Post Resubmit Card is successful')] },
                 ] },
@@ -466,11 +462,11 @@ export function approvalChainRecipe() {
     do: ["**Do until** → rename [[v:Route Until Complete]] → [[v:variables('varDone')]] is equal to [[v:true]] → **Change limits**: Count [[v:100]], Timeout [[v:P30D]]", "Inside: **Get item** → Id [[v:triggerOutputs()?['body/ID']]]", `**Set variable** varStatus = [[v:coalesce(body('Get_item')?['{{colStatus}}']?['Value'], '${STATUS.fts}')]]`, "**Switch** → rename [[v:Route By Status]] → On [[v:variables('varStatus')]] → cases [[v:Approved]] and [[v:Rejected]] + Default"],
     why: 'Each pass re-reads the item and does one step. Approved ends the loop; Rejected goes to the Soldier; everything else is an approval.', doc: 'limits' });
   add({ ch: 3, screen: 'designer', show: upToAll(nodes, 'ca'), sel: 'ae', panel: 'params', target: '[data-node="ae"]', title: 'Who approves this step?',
-    do: ["Default case: **Compose** [[v:Stage]] → [[v:outputs('Stage_Map')?[variables('varStatus')]]]", "**Compose** [[v:Approver Email]] → [[v:toLower(coalesce(body('Get_item')?[outputs('Stage')?['approverCol']]?['Email'], ''))]]", '**Condition** [[v:Approver Present]]: Approver Email is not equal to (blank). False → Update item Paused + email (fill the column, set Route Now = Yes to restart)', "True: **Create a chat** → rename [[v:Create Chat Approver]] → Members [[v:outputs('Approver_Email')]] · Topic [[v:{{chatTopic}} - (Soldier name)]]"] });
+    do: ["Default case: **Compose** [[v:Stage]] → [[v:outputs('Stage_Map')?[variables('varStatus')]]]", "**Compose** [[v:Approver Email]] → [[v:toLower(coalesce(body('Get_item')?[outputs('Stage')?['approverCol']]?['Email'], ''))]]", '**Condition** [[v:Approver Present]]: Approver Email is not equal to (blank). False → Update item Paused + email (fill the column, set Route Now = Yes to restart)'] });
 
   add({ ch: 4, screen: 'designer', show: upToAll(nodes, 'pac'), sel: 'pac', panel: 'params', target: '[data-node="pac"]', title: 'Post the card and wait',
-    do: ['Set [[v:varResponded]] = false and [[v:varCardNote]] = blank, then **Do until** [[v:Wait For Approver]] (varResponded is equal to true · Count 60 · Timeout P30D)', '**Compose** → rename [[v:Approval Card]] → paste [[v:' + CARD + ']] (Approve, Deny, required comment, next-approver box hidden at the MSC step)', "**Post adaptive card and wait for a response** → rename [[v:Post Approval Card]] → Post as **User** · Post in **Group chat** · Group chat [[v:body('Create_Chat_Approver')?['id']]] · card [[v:@{string(outputs('Approval_Card'))}]]", 'Its **Settings → Timeout**: [[v:P{{remind}}D]]'],
-    why: 'DoD tenants reject the Flow bot (BotNotInConversationRoster), so the card is posted by you into a chat with the approver. Don’t click the buttons yourself: any chat member can answer.', doc: 'teams' });
+    do: ['Set [[v:varResponded]] = false and [[v:varCardNote]] = blank, then **Do until** [[v:Wait For Approver]] (varResponded is equal to true · Count 60 · Timeout P30D)', '**Compose** → rename [[v:Approval Card]] → paste [[v:' + CARD + ']] (Approve, Deny, required comment, next-approver box hidden at the MSC step)', "**Post adaptive card and wait for a response** → rename [[v:Post Approval Card]] → Post as **Flow bot** · Post in **Chat with Flow bot** · Recipient [[v:@{outputs('Approver_Email')};]] · card [[v:@{string(outputs('Approval_Card'))}]]", 'Its **Settings → Timeout**: [[v:P{{remind}}D]]'],
+    why: 'Your DoD tenant only offers Flow bot here (User fails). Microsoft warns Flow bot can fail in DoD with BotNotInConversationRoster, so watch the first test run.', doc: 'teams' });
   add({ ch: 4, screen: 'designer', show: upToAll(nodes, 'arm'), sel: 'arm', panel: 'settings', target: '[data-node="arm"]', title: 'Reminder when the card times out',
     do: ["**Send an email (V2)** → rename [[v:Send Approver Reminder]] → To [[v:outputs('Approver_Email')]] → **Settings → Run after**: Post Approval Card **has timed out** only", 'Then **Set variable** varCardNote = [[v:Reminder: this nomination is still waiting on you.]] (run after the reminder: successful or failed)'],
     why: 'varResponded is still false, so the loop goes round and posts a fresh card with the reminder line on top.' });
@@ -486,7 +482,7 @@ export function approvalChainRecipe() {
     why: 'The next pass of the route loop sees Rejected and sends the Soldier the Resubmit card.' });
 
   add({ ch: 6, screen: 'designer', show: ['all'], sel: 'prc', panel: 'params', target: '[data-node="prc"]', title: 'The Soldier’s Resubmit card',
-    do: ["Rejected case: **Compose** [[v:Soldier Email]] → [[v:toLower(coalesce(body('Get_item')?['{{colSM}}']?['Email'], body('Get_item')?['Author']?['Email']))]] → **Create a chat** [[v:Create Chat Soldier]]", 'Same loop pattern: **Do until** [[v:Wait For Soldier]] → **Compose** [[v:Resubmit Card]] = [[v:' + RCARD + ']] → Post Resubmit Card (User · Group chat · Timeout P{{remind}}D) → reminder on timeout → Handle Resubmit scope (comment required)',
+    do: ["Rejected case: **Compose** [[v:Soldier Email]] → [[v:toLower(coalesce(body('Get_item')?['{{colSM}}']?['Email'], body('Get_item')?['Author']?['Email']))]] ", 'Same loop pattern: **Do until** [[v:Wait For Soldier]] → **Compose** [[v:Resubmit Card]] = [[v:' + RCARD + ']] → Post Resubmit Card (Flow bot · Chat with Flow bot · Recipient Soldier Email · Timeout P{{remind}}D) → reminder on timeout → Handle Resubmit scope (comment required)',
       `After the loop (run after successful + failed): history “RESUBMITTED” → status [[v:${STATUS.fts}]] → HTTP [[v:Update item Resubmitted]] → email everyone`],
     why: 'The next loop pass sends a fresh card to the FTS POC. Commanders named last time get named again on the way up.' });
 
@@ -499,17 +495,17 @@ export function approvalChainRecipe() {
 
   return {
     id: 'approval', name: 'Echelon Approval Chain', icon: '✅', flowName: '{{chatTopic}} Approval Chain',
-    summary: 'A list item (like a FIS OML nomination from the list form) goes FTS POC → CO CDR → BN CDR → MSC CDR on Teams cards. Comment required, each echelon names the next, Deny returns it to the Soldier to fix and resubmit, 7-day reminders, status email to everyone who touched it.',
+    summary: 'A list item (like a FIS OML nomination from the list form) goes FTS POC → CO CDR → BN CDR → MSC CDR on Teams cards (Flow bot). Comment required, each echelon names the next, Deny returns it to the Soldier to fix and resubmit, 7-day reminders, status email to everyone who touched it.',
     inputs, nodes, chapters, steps: s,
-    deps: [['in:listName', 'f:trg.list', 'your list'], ['n:map', 'f:stg.in', 'who approves'], ['n:ae', 'f:ca.mem', 'chat with'], ['n:ca', 'f:pac.chat', 'card goes here']],
+    deps: [['in:listName', 'f:trg.list', 'your list'], ['n:map', 'f:stg.in', 'who approves'], ['n:ae', 'f:pac.chat', 'card goes to']],
     lists2: { label: 'Add these columns to', listInput: 'listName', cols: ['Route Now (Yes/No, default Yes)', 'Notify List (Multiple lines, plain text)', 'Approval History → plain text'] },
     pkgWhat: 'The whole approval flow (SharePoint trigger, route loop, Teams cards, emails) in one file',
     buildFlow: buildApprovalFlow,
     sop: {
       runs: 'When an item is created, or changed with Route Now = Yes (checks every minute). One run carries an item through every echelon (30-day limit per run).',
-      where: [['List', '{{listName}}'], ['Status emails copied to', '{{g2}}'], ['Teams chats', '{{chatTopic}} - <Soldier name>, from the flow owner']],
+      where: [['List', '{{listName}}'], ['Status emails copied to', '{{g2}}'], ['Teams cards', 'Workflows (Flow bot) chat of each approver']],
       daily: ['Status lives in **Approval Status**; the full trail is in **Approval History** (newest first).', 'Stalled item or wrong approver: cancel its run if one is active, fix the person column, set **Route Now = Yes**.', 'Routing PAUSED email: the approver column for that step is empty. Fill it, then Route Now = Yes.'],
-      fix: ['**BotNotInConversationRoster**: a card is set to Flow bot. Post as **User**, Post in **Group chat**.', '**Column didn’t change** after an Update item card: open its output; HasException names the column (internal name or date format).', '**Approval History all on one line**: make the column plain text.'],
+      fix: ['**BotNotInConversationRoster** on Post Approval Card: the tenant blocks Flow bot cards. Paste the error into Error Help.', '**Column didn’t change** after an Update item card: open its output; HasException names the column (internal name or date format).', '**Approval History all on one line**: make the column plain text.'],
     },
   };
 }
