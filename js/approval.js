@@ -120,7 +120,7 @@ export function buildApprovalFlow(inp) {
     return { type: 'AdaptiveCard', $schema: 'http://adaptivecards.io/schemas/adaptive-card.json', version: '1.4', body, actions };
   };
   const createChat = member => ({ type: 'OpenApiConnection', inputs: { host: host('shared_teams', 'CreateChat'),
-    parameters: { 'body/members': member, 'body/topic': `${inp.chatTopic || 'Nomination'} - @{${SM_NAME}}` }, authentication: AUTH } });
+    parameters: { members: member, topic: `${inp.chatTopic || 'Nomination'} - @{${SM_NAME}}` }, authentication: AUTH } });
   const postCard = (chatAction, cardCompose) => ({ type: 'OpenApiConnectionWebhook', inputs: { host: host('shared_teams', 'PostCardAndWaitForResponse'),
     parameters: { poster: 'User', location: 'Group chat', 'body/recipient/groupChatId': `@body('${chatAction}')?['id']`,
       'body/body/messageBody': `@{string(outputs('${cardCompose}'))}`, 'body/body/updateMessage': 'Response recorded. Thank you.', 'body/body/shouldUpdateCard': true },
