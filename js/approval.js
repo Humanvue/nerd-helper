@@ -21,6 +21,11 @@ function numberNodes(nodes) { let nb = 0; const num = list => list.forEach(n => 
 const STATUS = { fts: 'Pending FTS POC', co: 'Pending CO CDR', bn: 'Pending BN CDR', msc: 'Pending MSC CDR', ok: 'Approved', back: 'Rejected' };
 const DEC = { yes: 'Approve', no: 'Deny', re: 'Resubmit' };
 
+// Person columns can be single or "Allow multiple selections" (then SharePoint sends an
+// array). ONE() turns either shape (or blank) into the first person object, without
+// selecting a property on an array, so both if() branches are always safe to evaluate.
+const ONE = raw => `first(if(startsWith(string(${raw}), '['), json(string(${raw})), json(concat('[', string(${raw}), ']'))))`;
+
 const AUTH = "@parameters('$authentication')";
 const host = (conn, op) => ({ connectionName: conn, operationId: op, apiId: `/providers/Microsoft.PowerApps/apis/${conn}` });
 function chain(list) {
@@ -90,13 +95,13 @@ export function buildApprovalFlow(inp) {
   const NOW_LOCAL = `formatDateTime(convertFromUtc(utcNow(),'${tz}'),'${fmt}')`;
   const STAMP = `formatDateTime(convertFromUtc(utcNow(),'${tz}'),'dd MMM yyyy HHmm')`;
   const NL = "decodeUriComponent('%0A')";
-  const SM_NAME = `coalesce(${T(C.sm + '/DisplayName')}, ${T('Title')}, 'Soldier')`;
+  const SM_NAME = `coalesce(${ONE(T(C.sm))}?['DisplayName'], ${T('Title')}, 'Soldier')`;
   const LINK = T('{Link}');
   const TO_ALL = "@{join(variables('varNotify'),';')}";
   const F = 'font-family:Segoe UI,Arial;';
-  const SM_EMAIL = `toLower(coalesce(${T(C.sm + '/Email')}, ${T('Author/Email')}, ''))`;
+  const SM_EMAIL = `toLower(coalesce(${ONE(T(C.sm))}?['Email'], ${T('Author/Email')}, ''))`;
   const P = 'p style="' + F + 'font-size:13px"';
-  const PERSON = col => `toLower(coalesce(triggerOutputs()?['body']?[${col}]?['Email'], ''))`;
+  const PERSON = col => `toLower(coalesce(${ONE(`triggerOutputs()?['body']?[${col}]`)}?['Email'], ''))`;
 
   const statusHtml = (statusExpr, actionExpr, histExpr) =>
     `<p style="${F}font-size:14px"><b>Nomination status update</b></p>`
@@ -201,8 +206,8 @@ export function buildApprovalFlow(inp) {
     ]))],
   ]);
 
-  const notifyInit = `@union(createArray(toLower(coalesce(${T(C.sm + '/Email')}, ''))), createArray(toLower(coalesce(${T('Author/Email')}, ''))), `
-    + `createArray(toLower(coalesce(${T(C.fts + '/Email')}, ''))), createArray(toLower(outputs('Settings')?['g2Mailbox'])), split(toLower(coalesce(${T(C.notify)}, '')), ';'))`;
+  const notifyInit = `@union(createArray(toLower(coalesce(${ONE(T(C.sm))}?['Email'], ''))), createArray(toLower(coalesce(${T('Author/Email')}, ''))), `
+    + `createArray(toLower(coalesce(${ONE(T(C.fts))}?['Email'], ''))), createArray(toLower(outputs('Settings')?['g2Mailbox'])), split(toLower(coalesce(${T(C.notify)}, '')), ';'))`;
 
   const actions = chain([
     ['Settings', compose({ siteUrl: site, listId, g2Mailbox: g2, reminderEveryDays: days })],
@@ -240,8 +245,8 @@ export function buildReminderFlow(inp) {
   const F = 'font-family:Segoe UI,Arial;';
   const daysExpr = `div(sub(ticks(utcNow()), ticks(item()?['${C.start}'])), 864000000000)`;
   const waitC = `@and(not(empty(item()?['${C.start}'])), greater(${daysExpr}, 0), equals(mod(${daysExpr}, ${days}), 0))`;
-  const who = `@if(equals(${I}?['${C.status}']?['Value'], '${STATUS.back}'), toLower(coalesce(${I}?['${C.sm}']?['Email'], ${I}?['Author']?['Email'], '')), if(empty(outputs('Stage_Map')?[${I}?['${C.status}']?['Value']]?['approverCol']), '', toLower(coalesce(${I}?[outputs('Stage_Map')?[${I}?['${C.status}']?['Value']]?['approverCol']]?['Email'], ''))))`;
-  const name = `coalesce(${I}?['${C.sm}']?['DisplayName'], ${I}?['Title'])`;
+  const who = `@if(equals(${I}?['${C.status}']?['Value'], '${STATUS.back}'), toLower(coalesce(${ONE(`${I}?['${C.sm}']`)}?['Email'], ${I}?['Author']?['Email'], '')), if(empty(outputs('Stage_Map')?[${I}?['${C.status}']?['Value']]?['approverCol']), '', toLower(coalesce(${ONE(`${I}?[outputs('Stage_Map')?[${I}?['${C.status}']?['Value']]?['approverCol']]`)}?['Email'], ''))))`;
+  const name = `coalesce(${ONE(`${I}?['${C.sm}']`)}?['DisplayName'], ${I}?['Title'])`;
   const actions = chain([
     ['Stage_Map', compose(stageMap)],
     ['Get_waiting_items', { type: 'OpenApiConnection', inputs: { host: host('shared_sharepointonline', 'GetItems'), parameters: {
